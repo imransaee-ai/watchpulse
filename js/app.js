@@ -11,7 +11,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -49,7 +49,7 @@ export const ICONS = {
 export const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
 export let S = null;
-export const ui = { mode: 'tv', tab: 'explore', q: '', sort: 'recent', hindi: false, iptv: false, hideCanceled: false, safe: false, origin: '', genre: '', mt: '', theme: 'foryou', show: 60, openSeasons: new Set(), openDesc: new Set() };
+export const ui = { mode: 'tv', tab: 'explore', q: '', sort: 'recent', hindi: false, iptv: false, hideCanceled: false, safe: false, origin: '', genre: '', mt: '', theme: 'foryou', show: 60, openDesc: new Set() };
 export const temp = new Map();
 let profile = {};
 export let iptvMatch = () => false;
@@ -214,6 +214,7 @@ export const langName = (c) => LANG[c] || String(c).toUpperCase();
 
 function provHtml(it) {
   const p = it.prov;
+  if (it.myProv?.length) return `<span class="myprov">${icon('play')}${esc(it.myProv.join(', '))}</span>`;
   if (!p || !p.flat || !p.flat.length) return '';
   const mine = new Set(S.prefs.services);
   const list = [...p.flat].sort((a, b) => (mine.has(b.id) - mine.has(a.id))).slice(0, 4);
@@ -227,15 +228,23 @@ export function pillsHtml(it, cls = 'pills') {
   return `<div class="${cls}" data-key="${esc(it.key)}">${PILLS.map((l) => `<button class="pill" style="--c:${LISTS[l].c}" data-act="pill" data-list="${l}" aria-pressed="${active === l}">${icon(LISTS[l].icon)}<span>${esc(LISTS[l].short)}</span></button>`).join('')}<button class="pill tag" style="--c:var(--metime)" data-act="metime" aria-pressed="${!!it.metime}">${icon('metime')}<span>Me Time</span></button></div>`;
 }
 
-export function seasonCount(it) { return it.type === 'tv' && it.seasons ? it.seasons.length : 0; }
+// Seasons as TMDB lists them, unless you set the real count by hand.
+export function getSeasons(it) {
+  const base = it.seasons || [];
+  const n = Number(it.seasonsN) || 0;
+  if (!n) return base;
+  return Array.from({ length: n }, (_, i) => base.find((s) => s.n === i + 1) || { n: i + 1 });
+}
+export function seasonCount(it) { return it.type === 'tv' ? getSeasons(it).length : 0; }
 export function seenCount(it) { return it.seen ? Object.keys(it.seen).filter((k) => it.seen[k]).length : 0; }
 
+// Season chips sit on every series card: one tap ticks.
 function seasonsHtml(it) {
   if (it.type !== 'tv') return '';
-  const n = seasonCount(it), seen = seenCount(it), open = ui.openSeasons.has(it.key);
-  const pct = n ? Math.round((Math.min(seen, n) / n) * 100) : 0;
-  const grid = open ? (n ? `<div class="sgrid">${it.seasons.map((s) => `<button class="sbtn" data-act="season" data-n="${s.n}" aria-pressed="${!!it.seen?.[s.n]}" title="${s.eps || '?'} episodes">S${s.n}</button>`).join('')}</div><p class="shint">Tap a season to tick it and the ones before it. The status follows: some seasons means Watching, all seasons of a finished show means Watched.</p>` : `<p class="shint">${it.tmdb ? 'Loading seasons…' : 'Seasons show once this title is linked to TMDB.'}</p>`) : '';
-  return `<div class="seas"><button class="seasbtn" data-act="seasons" aria-expanded="${open}"><span>Seasons${n ? ` ${Math.min(seen, n)} of ${n}` : ''}</span>${n ? `<span class="prog"><i style="width:${pct}%"></i></span><span class="pct">${pct}%</span>` : ''}${icon('down')}</button>${grid}</div>`;
+  const list = getSeasons(it), n = list.length, seen = seenCount(it);
+  if (!n) return it.tmdb ? '<div class="seas"><span class="shead">Seasons loading…</span></div>' : '';
+  const pct = Math.round((Math.min(seen, n) / n) * 100);
+  return `<div class="seas"><div class="shead"><span>Seasons ${Math.min(seen, n)} of ${n}</span><span class="prog"><i style="width:${pct}%"></i></span></div><div class="sgrid">${list.map((s) => `<button class="sbtn" data-act="season" data-n="${s.n}" aria-pressed="${!!it.seen?.[s.n]}" aria-label="Season ${s.n}">S${s.n}</button>`).join('')}</div></div>`;
 }
 
 export function cardHtml(it, opts = {}) {
@@ -304,10 +313,10 @@ export function toggleMeTime(key) {
 // means Watched. On Explore the status is picked for the Move button.
 export function tapSeason(key, n) {
   const it = getItem(key);
-  if (!it || !it.seasons) return;
+  if (!it || !seasonCount(it)) return;
   const on = !it.seen?.[n];
   const seen = { ...(it.seen || {}) };
-  for (const s of it.seasons) {
+  for (const s of getSeasons(it)) {
     if (on && s.n <= n) seen[s.n] = true;
     if (!on && s.n >= n) delete seen[s.n];
   }
@@ -629,6 +638,9 @@ export function applyDetails(it, d) {
     it.runtime = (d.episode_run_time || [])[0] || it.runtime;
   } else it.runtime = d.runtime || it.runtime;
   const pr = d['watch/providers']?.results?.[S.prefs.region];
+  const all = d['watch/providers']?.results || {};
+  it.provElse = null;
+  if (!(pr?.flatrate || []).length) for (const rg of ['AE', 'US', 'GB', 'IN']) { const f = all[rg]?.flatrate || []; if (f.length) { it.provElse = { region: rg, names: f.map((x) => x.provider_name).slice(0, 4) }; break; } }
   it.prov = { at: now(), link: pr?.link || '', flat: (pr?.flatrate || []).concat(pr?.free || [], pr?.ads || []).map((x) => ({ id: x.provider_id, name: x.provider_name, logo: x.logo_path })), rent: (pr?.rent || []).map((x) => ({ id: x.provider_id, name: x.provider_name, logo: x.logo_path })), buy: (pr?.buy || []).map((x) => ({ id: x.provider_id, name: x.provider_name, logo: x.logo_path })) };
   const vids = d.videos?.results || [];
   const tr = vids.find((v) => v.site === 'YouTube' && v.type === 'Trailer' && v.official) || vids.find((v) => v.site === 'YouTube' && v.type === 'Trailer') || vids.find((v) => v.site === 'YouTube' && v.type === 'Teaser');
@@ -690,13 +702,6 @@ function redrawCardSoft(key) {
   });
 }
 
-// Loads seasons for a card whose season picker was opened before details came.
-async function ensureSeasons(it) {
-  if (it.seasons || !it.tmdb || !T.hasKey()) return;
-  try { applyDetails(it, await T.details(it.type, it.tmdb)); changed(false); } catch { /* ignore */ }
-  redrawCard(it.key);
-}
-
 // ---------- events ----------
 function onClick(e) {
   const t = e.target.closest('[data-act],[data-tab],[data-mode]');
@@ -722,7 +727,6 @@ function onClick(e) {
     } else setList(key, l);
   }
   else if (act === 'metime') { toggleMeTime(key); if (!t.closest('.sheet')) { if (ui.tab === 'metime') render(); else { renderTabs(); redrawCard(key); } } }
-  else if (act === 'seasons') { const it = getItem(key); if (!it) return; ui.openSeasons.has(key) ? ui.openSeasons.delete(key) : ui.openSeasons.add(key); redrawCard(key); if (ui.openSeasons.has(key)) ensureSeasons(it); }
   else if (act === 'season') { const r = tapSeason(key, Number(t.dataset.n)); if (r === 'staged') { redrawCard(key); updateSweep(); } else if (r === 'moved' && !t.closest('.sheet') && ui.tab !== 'explore' && ui.tab !== 'metime' && ui.tab !== 'upcoming') render(); else { renderTabs(); redrawCard(key); } }
   else if (act === 'desc') { ui.openDesc.has(key) ? ui.openDesc.delete(key) : ui.openDesc.add(key); redrawCard(key); }
   else if (act === 'fCanceled') { ui.hideCanceled = !ui.hideCanceled; render(); }
@@ -791,14 +795,23 @@ export async function loadIptv() {
 }
 
 // ---------- services ----------
+export let provNames = {};
 export async function ensureServices(force = false) {
-  if (!T.hasKey() || (S.prefs.servicesInit && !force)) return;
+  if (!T.hasKey()) return;
   try {
     const [a, b] = await Promise.all([T.providerList('tv', S.prefs.region), T.providerList('movie', S.prefs.region)]);
-    const want = /^(netflix|amazon prime video|disney plus|apple tv\+?|apple tv plus|osn\+?|osnplus)$/i;
+    const want = /^(netflix|amazon prime video|disney plus|apple tv\+?|apple tv plus|osn\+?|osnplus|crunchyroll)$/i;
     const ids = new Set();
-    for (const p of [...(a.results || []), ...(b.results || [])]) if (want.test(p.provider_name.trim())) ids.add(p.provider_id);
+    const named = {};
+    for (const p of [...(a.results || []), ...(b.results || [])]) { named[p.provider_id] = p.provider_name; if (want.test(p.provider_name.trim())) ids.add(p.provider_id); }
+    provNames = named;
     if (!S.prefs.servicesInit) { S.prefs.services = [...ids]; S.prefs.servicesInit = true; savePrefs(); }
+    // You subscribe to Crunchyroll: add it once to your services.
+    if (!S.prefs.crAdded) {
+      const cr = Object.entries(named).find(([, n]) => /^crunchyroll$/i.test(n.trim()));
+      if (cr && !S.prefs.services.includes(Number(cr[0]))) S.prefs.services = [...S.prefs.services, Number(cr[0])];
+      S.prefs.crAdded = true; savePrefs();
+    }
   } catch { /* try again next time */ }
 }
 

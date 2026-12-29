@@ -210,3 +210,11 @@ select.field{width:auto;padding-inline-end:30px}
 .th[data-v="-1"][aria-pressed=true]{background:#3a1820;border-color:#7a2c3c;color:#ff9aab}
 #exOrigin{flex:none;max-width:48%}
 .toolbar>.chip{flex:none}
+
+.shead{display:flex;align-items:center;gap:10px;font-weight:700;font-size:14px;color:var(--mute)}
+.shead>span:first-child{white-space:nowrap}
+.shead .prog{flex:1;height:6px;border-radius:9px;background:#26304a;overflow:hidden}.shead .prog i{display:block;height:100%;background:var(--watching)}
+.seas .sgrid{margin-top:8px}
+.sbtn{min-width:48px;min-height:42px}
+.myprov{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:700;color:var(--teal);background:#14292a;border-radius:8px;padding:3px 9px}
+.myprov svg{width:13px;height:13px}

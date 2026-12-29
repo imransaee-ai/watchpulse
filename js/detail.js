@@ -1,6 +1,6 @@
 // Title details: where to watch, story, seasons, tags, links, similar titles.
 import * as T from './tmdb.js';
-import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml } from './app.js';
+import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, getSeasons, provNames } from './app.js';
 import { TAG_LABEL } from './genres.js';
 import { esc, fmtDay, debounce } from './util.js';
 import { openSheet, redrawIfOpen, isOpen } from './sheet.js';
@@ -47,6 +47,8 @@ async function load(it) {
 
 const ending = (it) => endingLink(it);
 
+const REGION = { SA: 'Saudi Arabia', AE: 'the UAE', US: 'the United States', GB: 'the United Kingdom', IN: 'India' };
+
 function provSection(it) {
   const p = it.prov;
   const mine = new Set(S.prefs.services);
@@ -54,17 +56,24 @@ function provSection(it) {
   let inner;
   if (!it.tmdb) inner = '<p class="hint">Link this title to TMDB to see where it streams.</p>';
   else if (!p) inner = '<p class="hint">Checking…</p>';
-  else if (!p.flat.length && !p.rent.length && !p.buy.length) inner = `<p class="hint">Not on a streaming service in ${esc(S.prefs.region)} right now.</p>`;
+  else if (!p.flat.length && !p.rent.length && !p.buy.length) inner = `<p class="hint">TMDB lists no service for ${esc(REGION[S.prefs.region] || S.prefs.region)}${it.provElse ? `. In ${esc(REGION[it.provElse.region] || it.provElse.region)} it streams on ${esc(it.provElse.names.join(', '))}` : ''}. TMDB's streaming data for Saudi Arabia has gaps, so set where you watch it below.</p>`;
   else inner = `<div class="provs">${row(p.flat, 'Stream')}${p.flat.length ? '' : row(p.rent.slice(0, 3), 'Rent') + row(p.buy.slice(0, 3), 'Buy')}</div>`;
   const link = p?.link ? `<p class="hint" style="margin-top:8px"><a href="${esc(p.link)}" target="_blank" rel="noopener">All options</a> · Streaming data from JustWatch</p>` : '';
-  return `<section class="sec"><h3>Where to watch in ${S.prefs.region === 'SA' ? 'Saudi Arabia' : esc(S.prefs.region)}</h3>${inner}${link}</section>`;
+  const names = [...new Set([...S.prefs.services.map((id) => provNames[id]).filter(Boolean), 'IPTV', ...(it.myProv || [])])];
+  const myRow = `<p class="hint" style="margin:12px 0 6px">Where you watch it</p><div class="seg">${names.map((n) => `<button data-x="myProv" data-v="${esc(n)}" aria-pressed="${(it.myProv || []).includes(n)}">${esc(n)}</button>`).join('')}</div>`;
+  return `<section class="sec"><h3>Where to watch in ${esc(REGION[S.prefs.region] || S.prefs.region)}</h3>${inner}${link}${myRow}</section>`;
 }
 
 function seasonsSection(it) {
-  if (it.type !== 'tv' || !it.seasons?.length) return '';
+  if (it.type !== 'tv') return '';
+  const list = getSeasons(it);
   const seen = it.seen || {};
-  const n = it.seasons.filter((s) => seen[s.n]).length;
-  return `<section class="sec"><h3>Seasons · ${n} of ${it.seasons.length} watched</h3><div class="seasons">${it.seasons.map((s) => `<label class="season"><input type="checkbox" data-season="${s.n}"${seen[s.n] ? ' checked' : ''}><span>Season ${s.n}<small>${s.eps || '?'} episodes${s.air ? ' · ' + esc(s.air.slice(0, 4)) : ''}</small></span></label>`).join('')}</div><div class="row" style="display:flex;gap:8px;margin-top:8px"><button class="btn small" data-x="allSeasons">Mark all watched</button><button class="btn small" data-x="noSeasons">Clear</button></div>${it.nextEp ? `<p class="hint" style="margin-top:8px">Next episode: season ${it.nextEp.s}, episode ${it.nextEp.e} on ${esc(fmtDay(it.nextEp.date))}</p>` : ''}</section>`;
+  const n = list.filter((s) => seen[s.n]).length;
+  const tmdbN = (it.seasons || []).length;
+  const oneBig = tmdbN === 1 && (it.seasons[0].eps || 0) >= 20;
+  const editor = `<div class="row" style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap"><span class="hint" style="margin:0">Number of seasons</span><button class="btn small" data-x="sN" data-d="-1" aria-label="One season fewer">−</button><b>${list.length}</b><button class="btn small" data-x="sN" data-d="1" aria-label="One season more">+</button>${it.seasonsN ? `<button class="linkbtn" data-x="sReset">Use TMDB's count (${tmdbN})</button>` : ''}</div>${oneBig && !it.seasonsN ? `<p class="hint" style="margin-top:6px">TMDB lists all ${it.seasons[0].eps} episodes as one season, which is common for anime. If it really has more seasons, set the count here.</p>` : ''}`;
+  if (!list.length) return `<section class="sec"><h3>Seasons</h3><p class="hint">${it.tmdb ? 'Loading seasons…' : 'Set the number of seasons by hand.'}</p>${editor}</section>`;
+  return `<section class="sec"><h3>Seasons · ${n} of ${list.length} watched</h3><div class="seasons">${list.map((s) => `<label class="season"><input type="checkbox" data-season="${s.n}"${seen[s.n] ? ' checked' : ''}><span>Season ${s.n}<small>${s.eps ? s.eps + ' episodes' : 'set by you'}${s.air ? ' · ' + esc(s.air.slice(0, 4)) : ''}</small></span></label>`).join('')}</div><div class="row" style="display:flex;gap:8px;margin-top:8px"><button class="btn small" data-x="allSeasons">Mark all watched</button><button class="btn small" data-x="noSeasons">Clear</button></div>${editor}${it.nextEp ? `<p class="hint" style="margin-top:8px">Next episode: season ${it.nextEp.s}, episode ${it.nextEp.e} on ${esc(fmtDay(it.nextEp.date))}</p>` : ''}</section>`;
 }
 
 function segHtml(field, opts, val) {
@@ -117,8 +126,23 @@ const view = {
     } else if (a === 'allSeasons' || a === 'noSeasons') {
       const saved = ensureSaved(it);
       saved.seen = {};
-      if (a === 'allSeasons') for (const s of saved.seasons || []) saved.seen[s.n] = true;
+      if (a === 'allSeasons') for (const s of getSeasons(saved)) saved.seen[s.n] = true;
       touch(saved); redrawIfOpen('detail'); nudge(saved);
+    } else if (a === 'sN' || a === 'sReset') {
+      const saved = ensureSaved(it);
+      const cur = getSeasons(saved).length;
+      const next = a === 'sReset' ? 0 : Math.max(1, Math.min(60, cur + Number(x.dataset.d)));
+      saved.seasonsN = next && next !== (saved.seasons || []).length ? next : undefined;
+      const max = getSeasons(saved).length;
+      if (saved.seen) for (const k of Object.keys(saved.seen)) if (Number(k) > max) delete saved.seen[k];
+      touch(saved); redrawIfOpen('detail');
+    } else if (a === 'myProv') {
+      const saved = ensureSaved(it);
+      const v = x.dataset.v;
+      const set = new Set(saved.myProv || []);
+      set.has(v) ? set.delete(v) : set.add(v);
+      saved.myProv = set.size ? [...set] : undefined;
+      touch(saved); redrawIfOpen('detail');
     } else if (a === 'rec') {
       const r = it.recs.find((z) => z.key === x.dataset.k);
       if (r && !getItem(r.key)) temp.set(r.key, { ...r });
@@ -149,7 +173,7 @@ const view = {
 // Offers the next sensible move after seasons are ticked.
 function nudge(it) {
   const seen = Object.values(it.seen || {}).filter(Boolean).length;
-  const all = it.seasons?.length && seen >= it.seasons.length;
+  const all = getSeasons(it).length && seen >= getSeasons(it).length;
   if (all && it.list !== 'watched' && (it.status === 'Ended' || it.status === 'Canceled')) toast('All seasons watched', () => setList(it.key, 'watched'), 'Move to Watched');
   else if (seen && !['watching', 'watched', 'archived'].includes(it.list)) toast('Started watching?', () => setList(it.key, 'watching'), 'Move to Watching');
 }
