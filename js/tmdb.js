@@ -64,4 +64,7 @@ export function details(type, id, fresh = false) {
   return get(`/${type}/${id}`, { append_to_response: extra }, 3 * 24 * H, fresh);
 }
 
+export function cast(type, id) { return get(`/${type}/${id}/${type === 'tv' ? 'aggregate_credits' : 'credits'}`, {}, 7 * 24 * H); }
+export function person(id) { return get(`/person/${id}`, { append_to_response: 'combined_credits' }, 7 * 24 * H); }
+
 export function poster(path, size = 'w185') { return path ? IMG + size + path : ''; }

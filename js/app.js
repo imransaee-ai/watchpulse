@@ -11,7 +11,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.2.1';
+export const VERSION = '1.3.0';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -24,7 +24,7 @@ export const LISTS = {
   archived: { label: 'Archived', short: 'Archive', icon: 'archived', c: 'var(--archived)' },
 };
 export const PILLS = SAVED_LISTS;
-const TAB_ORDER = ['explore', 'next', 'watching', 'metime', 'later', 'watched', 'upcoming', 'archived'];
+const TAB_ORDER = ['explore', 'next', 'watching', 'later', 'upcoming', 'metime', 'watched', 'archived'];
 const RANK = { watched: 6, watching: 5, next: 4, later: 3, archived: 2, explore: 1 };
 
 export const ICONS = {
@@ -160,9 +160,10 @@ const imdbHref = (it) => (it.imdb ? `https://www.imdb.com/title/${esc(it.imdb)}/
 
 // IMDb rating when known (from your export or OMDb), else TMDB, always labelled.
 export function ratingHtml(it) {
-  if (it.imdbRating != null) return `<a class="b imdb" href="${imdbHref(it)}" target="_blank" rel="noopener">IMDb ${it.imdbRating.toFixed(1)}</a>`;
-  if (it.tmdbRating != null) return `<a class="b tmdbr" href="${imdbHref(it)}" target="_blank" rel="noopener" title="TMDB rating. Add an OMDb key in Settings for IMDb ratings.">TMDB ${it.tmdbRating.toFixed(1)}</a>`;
-  return '';
+  const out = [];
+  if (it.imdbRating != null) out.push(`<a class="b imdb" href="${imdbHref(it)}" target="_blank" rel="noopener">IMDb ${it.imdbRating.toFixed(1)}</a>`);
+  if (it.tmdbRating != null) out.push(`<a class="b tmdbr" href="${it.tmdb ? `https://www.themoviedb.org/${it.type}/${it.tmdb}` : imdbHref(it)}" target="_blank" rel="noopener">TMDB ${it.tmdbRating.toFixed(1)}</a>`);
+  return out.join('');
 }
 
 export function genreLabels(it) {
@@ -674,7 +675,7 @@ export async function fillImdb(it, { force = false } = {}) {
 // Fills status, seasons, streaming logos and the IMDb rating for cards as
 // they scroll into view.
 let io;
-function observeCards() {
+export function observeCards() {
   if (!('IntersectionObserver' in window) || (!T.hasKey() && !Omdb.hasKey())) return;
   io ||= new IntersectionObserver((ents) => {
     for (const e of ents) {

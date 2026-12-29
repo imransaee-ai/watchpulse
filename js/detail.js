@@ -1,12 +1,13 @@
 // Title details: where to watch, story, seasons, tags, links, similar titles.
 import * as T from './tmdb.js';
-import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, getSeasons, provNames } from './app.js';
+import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, getSeasons, provNames, fromTmdb, cardHtml, observeCards } from './app.js';
 import { TAG_LABEL } from './genres.js';
 import { esc, fmtDay, debounce } from './util.js';
 import { openSheet, redrawIfOpen, isOpen } from './sheet.js';
 
 let key = null;
 let more = false;
+const castCache = new Map();
 
 // Tags on a title that is not in any list yet: keep it, out of sight.
 function ensureSaved(it) {
@@ -14,7 +15,7 @@ function ensureSaved(it) {
   return S.items[it.key];
 }
 
-export function openDetail(k, push = isOpen('detail') || isOpen('search')) {
+export function openDetail(k, push = isOpen('detail') || isOpen('search') || isOpen('person')) {
   const it = getItem(k);
   if (!it) return;
   key = k; more = false;
@@ -42,6 +43,7 @@ async function load(it) {
     if (S.items[it.key]) changed(false);
     if (isOpen('detail') && key === it.key) redrawIfOpen('detail');
     if (await fillImdb(it) && isOpen('detail') && key === it.key) redrawIfOpen('detail');
+    loadCast(it);
   } catch (e) { if (e.status !== 404) toast(e.message); }
 }
 
@@ -109,6 +111,7 @@ const view = {
       <section class="sec"><h3>${it.type === 'tv' ? 'How it ends' : 'Ending'}</h3>${segHtml('ending', [['', 'Unknown'], ['satisfying', 'Satisfying'], ['open', 'Open ending'], ['cliffhanger', 'Cliffhanger'], ['rushed', 'Rushed or bad']], it.ending)}<p class="hint" style="margin-top:8px"><a href="${ending(it)}" target="_blank" rel="noopener">Check the ending without spoilers</a></p></section>
       <section class="sec"><h3>Note</h3><textarea class="field" id="dNote" rows="3" placeholder="For example: season 2 is weaker">${esc(it.note || '')}</textarea></section>
       <section class="sec"><h3>Links</h3><div class="links">${it.trailer ? `<a class="btn" href="https://www.youtube.com/watch?v=${esc(it.trailer)}" target="_blank" rel="noopener">${icon('play')}Trailer</a>` : ''}<a class="btn" href="${imdbUrl}" target="_blank" rel="noopener">IMDb</a>${it.tmdb ? `<a class="btn" href="https://www.themoviedb.org/${it.type}/${it.tmdb}" target="_blank" rel="noopener">TMDB</a>` : ''}</div></section>
+      ${castHtml(it)}
       ${it.recs?.length ? `<section class="sec"><h3>More like this</h3><div class="row-scroll scroll">${it.recs.map((r) => `<button class="mini" data-x="rec" data-k="${esc(r.key)}"><span class="poster">${posterHtml(getItem(r.key) || r)}</span><span>${esc(r.title)}</span><span class="meta">${r.year || ''}${r.tmdbRating ? ' · ★ ' + r.tmdbRating.toFixed(1) : ''}</span></button>`).join('')}</div></section>` : ''}
       ${S.items[it.key] && !S.items[it.key].deleted ? `<div class="sec"><button class="btn" data-x="remove">Remove from WatchPulse</button></div>` : ''}`;
   },
@@ -143,6 +146,8 @@ const view = {
       set.has(v) ? set.delete(v) : set.add(v);
       saved.myProv = set.size ? [...set] : undefined;
       touch(saved); redrawIfOpen('detail');
+    } else if (a === 'person') {
+      openPerson(Number(x.dataset.id), x.dataset.name || '');
     } else if (a === 'rec') {
       const r = it.recs.find((z) => z.key === x.dataset.k);
       if (r && !getItem(r.key)) temp.set(r.key, { ...r });
@@ -177,3 +182,62 @@ function nudge(it) {
   if (all && it.list !== 'watched' && (it.status === 'Ended' || it.status === 'Canceled')) toast('All seasons watched', () => setList(it.key, 'watched'), 'Move to Watched');
   else if (seen && !['watching', 'watched', 'archived'].includes(it.list)) toast('Started watching?', () => setList(it.key, 'watching'), 'Move to Watching');
 }
+
+// ---------- main cast ----------
+// Loaded only when a title is opened, and kept for a week.
+async function loadCast(it) {
+  if (!it.tmdb || castCache.has(it.key) || !T.hasKey()) return;
+  try {
+    const c = await T.cast(it.type, it.tmdb);
+    const list = (c.cast || []).slice(0, 3).map((p) => ({ id: p.id, name: p.name, photo: p.profile_path, role: p.character || p.roles?.[0]?.character || '' }));
+    castCache.set(it.key, list);
+    if (isOpen('detail') && key === it.key) redrawIfOpen('detail');
+  } catch { castCache.set(it.key, []); }
+}
+
+function castHtml(it) {
+  const list = castCache.get(it.key);
+  if (!list || !list.length) return '';
+  return `<section class="sec"><h3>Main cast</h3><div class="cast">${list.map((p) => `<button class="person" data-x="person" data-id="${p.id}" data-name="${esc(p.name)}"><span class="face">${p.photo && S.prefs.showPosters !== false ? `<img src="${esc(T.poster(p.photo, 'w185'))}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>${esc(p.name.split(' ').map((w) => w[0]).slice(0, 2).join(''))}</span></span><b>${esc(p.name)}</b>${p.role ? `<small>${esc(p.role)}</small>` : ''}</button>`).join('')}</div><p class="hint" style="margin-top:6px">Tap a name to see their other series and movies.</p></section>`;
+}
+
+let pState = { id: 0, name: '', keys: [], busy: false, err: '' };
+const SKIP_GENRES = new Set([10763, 10764, 10767, 10766, 99]);
+
+async function openPerson(id, name) {
+  pState = { id, name, keys: [], busy: true, err: '' };
+  openSheet(personView, { push: true });
+  try {
+    const p = await T.person(id);
+    pState.name = p.name || name;
+    const seen = new Set();
+    const credits = (p.combined_credits?.cast || [])
+      .filter((c) => (c.media_type === 'tv' || c.media_type === 'movie') && !(c.genre_ids || []).some((g) => SKIP_GENRES.has(g)) && (c.vote_count || 0) >= 20)
+      .sort((a, b) => (b.vote_count || 0) - (a.vote_count || 0))
+      .filter((c) => { const k = c.media_type + c.id; if (seen.has(k)) return false; seen.add(k); return true; })
+      .slice(0, 40);
+    for (const c of credits) {
+      const item = fromTmdb(c, c.media_type);
+      if (!getItem(item.key)) temp.set(item.key, { ...item, list: null });
+      pState.keys.push(item.key);
+    }
+    if (!credits.length) pState.err = 'No other series or movies found.';
+  } catch (e) { pState.err = e.message || 'Could not load this person.'; }
+  pState.busy = false;
+  redrawIfOpen('person');
+  observeCards();
+}
+
+const personView = {
+  id: 'person',
+  title: () => pState.name || 'Cast',
+  html() {
+    if (pState.busy) return '<p class="loading">Loading their series and movies…</p>';
+    const items = pState.keys.map((k) => getItem(k)).filter(Boolean);
+    const tv = items.filter((i) => i.type === 'tv'), mv = items.filter((i) => i.type === 'movie');
+    return (pState.err ? `<p class="hint">${esc(pState.err)}</p>` : '')
+      + (tv.length ? `<h3 class="month">Series</h3><div class="grid">${tv.map((i) => cardHtml(i)).join('')}</div>` : '')
+      + (mv.length ? `<h3 class="month">Movies</h3><div class="grid">${mv.map((i) => cardHtml(i)).join('')}</div>` : '');
+  },
+  after() { observeCards(); },
+};
