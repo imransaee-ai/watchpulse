@@ -1,8 +1,8 @@
 // Title details: where to watch, story, seasons, tags, links, similar titles.
 import * as T from './tmdb.js';
-import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, ratingHtml, badgesHtml, ENDINGS, AUDIO, icon, langName, render, scoreOf, rekey, toast } from './app.js';
+import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink } from './app.js';
+import { TAG_LABEL } from './genres.js';
 import { esc, fmtDay, debounce } from './util.js';
-import { genreNames } from './genres.js';
 import { openSheet, redrawIfOpen, isOpen } from './sheet.js';
 
 let key = null;
@@ -35,16 +35,17 @@ async function load(it) {
       key = newKey;
       it = getItem(newKey) || it;
     }
-    if (!it.tmdb) return;
+    if (!it.tmdb) { if (await fillImdb(it)) redrawIfOpen('detail'); return; }
     const fresh = !it.detailAt || Date.now() - it.detailAt > 864e5;
     const d = await T.details(it.type, it.tmdb, fresh);
     applyDetails(it, d);
     if (S.items[it.key]) changed(false);
     if (isOpen('detail') && key === it.key) redrawIfOpen('detail');
+    if (await fillImdb(it) && isOpen('detail') && key === it.key) redrawIfOpen('detail');
   } catch (e) { if (e.status !== 404) toast(e.message); }
 }
 
-const ending = (it) => `https://www.google.com/search?q=${encodeURIComponent(`${it.title}${it.year ? ' ' + it.year : ''} ${it.type === 'tv' ? 'series' : 'movie'} ending satisfying or cliffhanger no spoilers`)}`;
+const ending = (it) => endingLink(it);
 
 function provSection(it) {
   const p = it.prov;
@@ -76,16 +77,19 @@ const view = {
   html() {
     const it = getItem(key);
     if (!it) return '<p class="loading">This title is no longer in your lists.</p>';
-    const genres = genreNames(it.type, it.genres || []).slice(0, 3).join(', ');
+    const genres = genreLabels(it).slice(0, 3).join(', ');
+    const why = whyOf(it).map((t) => TAG_LABEL[t] || t);
+    const m = scoreOf(it);
     const rt = it.runtime ? (it.type === 'tv' ? `${it.runtime} min episodes` : `${Math.floor(it.runtime / 60)} h ${it.runtime % 60} min`) : '';
     const imdbUrl = it.imdb ? `https://www.imdb.com/title/${esc(it.imdb)}/` : `https://www.imdb.com/find/?q=${encodeURIComponent(it.title)}`;
     return `
       <div class="dhero">${it.backdrop && S.prefs.showPosters !== false ? `<img src="${esc(T.poster(it.backdrop, 'w1280'))}" alt="" onerror="this.remove()">` : ''}</div>
       <div class="dtop"><div class="poster">${posterHtml(it, 'w342')}</div>
         <div><h1>${esc(it.title)}</h1>
-          <div class="meta">${[it.year, it.type === 'tv' ? 'Series' : 'Movie', genres, rt, it.lang && it.lang !== 'en' ? langName(it.lang) : ''].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('')}</div>
-          <div class="meta" style="margin-top:4px">${ratingHtml(it)}${it.tmdbRating != null && it.imdbRating != null ? `<span>TMDB ${it.tmdbRating.toFixed(1)}</span>` : ''}<span style="color:var(--teal);font-weight:750">${scoreOf(it)}% match</span>${it.myRating != null ? `<span>You rated ${it.myRating}/10</span>` : ''}</div>
-          <div style="margin-top:6px">${badgesHtml(it)}</div>
+          <div class="meta">${[it.year, it.type === 'tv' ? 'Series' : 'Movie', originLabel(it), rt].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('<span class="dot">·</span>')}</div>
+          ${genres ? `<div class="genres">${esc(genres)}</div>` : ''}
+          <div style="margin-top:6px">${badgesHtml(it, { match: m })}</div>
+          ${why.length ? `<p class="hint" style="margin:6px 0 0">Matches what you like: ${esc(why.join(', '))}</p>` : ''}
         </div></div>
       ${pillsHtml(it, 'dpills')}
       ${provSection(it)}

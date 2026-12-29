@@ -1,15 +1,16 @@
 // Settings: TMDB key, services, sync, imports, playlist, backups.
 import * as T from './tmdb.js';
 import * as Sync from './sync.js';
+import * as Omdb from './omdb.js';
 import { S, live, render, changed, savePrefs, toast, rekey, fromTmdb, ensureServices, syncNow, syncState, loadIptv, LISTS, VERSION } from './app.js';
 import { lsGet, lsSet, kvSet, compactState, mergeInto, listSnapshots, getSnapshot, saveState } from './store.js';
 import { esc, now, localDate } from './util.js';
 import { parseImdbCSV, parseBulkList, parseIptv } from './importers.js';
 import { openSheet, redrawIfOpen } from './sheet.js';
 
-const st = { tmdb: '', tmdbMsg: '', gh: '', ghMsg: '', imp: '', impKind: 'auto', impPrev: null, impMsg: '', bulk: '', bulkTarget: 'headings', bulkType: 'auto', rows: null, bulkMsg: '', iptv: '', iptvMsg: '', restore: '', restoreMsg: '', prog: null, provs: null, snaps: [], confirm: '' };
+const st = { omdbMsg: '', bkMsg: '', tmdb: '', tmdbMsg: '', gh: '', ghMsg: '', imp: '', impKind: 'auto', impPrev: null, impMsg: '', bulk: '', bulkTarget: 'headings', bulkType: 'auto', rows: null, bulkMsg: '', iptv: '', iptvMsg: '', restore: '', restoreMsg: '', prog: null, provs: null, snaps: [], confirm: '' };
 const REGIONS = [['SA', 'Saudi Arabia'], ['AE', 'United Arab Emirates'], ['KW', 'Kuwait'], ['QA', 'Qatar'], ['BH', 'Bahrain'], ['EG', 'Egypt'], ['IN', 'India'], ['GB', 'United Kingdom'], ['US', 'United States']];
-const NAV = [['tmdb', 'TMDB key'], ['explore', 'Services'], ['sync', 'Sync'], ['import', 'IMDb import'], ['bulk', 'Paste a list'], ['iptv', 'IPTV'], ['backup', 'Backup']];
+const NAV = [['tmdb', 'TMDB key'], ['omdb', 'IMDb ratings'], ['explore', 'Services'], ['sync', 'Sync'], ['import', 'IMDb import'], ['bulk', 'Paste a list'], ['iptv', 'IPTV'], ['backup', 'Backup']];
 
 export async function openSettings(sec) {
   openSheet(view);
@@ -50,6 +51,12 @@ const view = {
       <div class="row"><input class="field" style="flex:1 1 220px" id="tmdbKey" type="password" autocomplete="off" placeholder="${T.hasKey() ? 'Key saved on this device' : 'Paste your TMDB key'}" aria-label="TMDB key"><button class="btn primary" data-x="tmdbSave">Save</button>${T.hasKey() ? '<button class="btn" data-x="tmdbRemove">Remove</button>' : ''}</div>
       ${msg(st.tmdbMsg)}
 
+      <h2 id="set-omdb">IMDb ratings</h2>
+      <p>TMDB has its own ratings, so titles that did not come from your IMDb export show a TMDB score. With a free OMDb key, every card shows the real IMDb rating instead. The key stays on this device and is sent only to OMDb. The free key allows 1,000 lookups a day, and each rating is kept for two weeks.</p>
+      <ol><li>Open <a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noopener">omdbapi.com, API Key</a>, choose FREE, and enter your email.</li><li>Open the activation link in the email OMDb sends you. The key is in the same email.</li><li>Paste the key here and press Save.</li></ol>
+      <div class="row"><input class="field" style="flex:1 1 220px" id="omdbKey" type="password" autocomplete="off" placeholder="${lsGet('wp.omdbKey') ? 'Key saved on this device' : 'Paste your OMDb key'}" aria-label="OMDb key"><button class="btn primary" data-x="omdbSave">Save</button>${lsGet('wp.omdbKey') ? '<button class="btn" data-x="omdbRemove">Remove</button>' : ''}</div>
+      ${msg(st.omdbMsg)}
+
       <h2 id="set-explore">Services and Explore</h2>
       <label class="lbl" for="region">Country for streaming availability</label>
       <select class="field" id="region">${REGIONS.map(([c, n]) => `<option value="${c}"${p.region === c ? ' selected' : ''}>${n}</option>`).join('')}</select>
@@ -88,7 +95,7 @@ const view = {
       <div class="box">
         <textarea class="field" id="bulkText" placeholder="## Watched&#10;Dark (2017)&#10;## Watch Later&#10;Signal (2016) — watch later">${esc(st.bulk)}</textarea>
         <div class="row">
-          <select class="field" id="bulkTarget" aria-label="Add to">${[['headings', 'Use headings, else Explore'], ['explore', 'Explore'], ['next', 'Watch Next'], ['later', 'Watch Later'], ['metime', 'Me Time'], ['watched', 'Watched'], ['archived', 'Archived'], ['discussed', 'Discussed before']].map(([v, l]) => `<option value="${v}"${st.bulkTarget === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+          <select class="field" id="bulkTarget" aria-label="Add to">${[['headings', 'Use headings, else Explore'], ['explore', 'Explore'], ['next', 'Watch Next'], ['later', 'Watch Later'], ['metime', 'Watch Later, tagged Me Time'], ['watched', 'Watched'], ['archived', 'Archived'], ['discussed', 'Discussed before']].map(([v, l]) => `<option value="${v}"${st.bulkTarget === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
           <select class="field" id="bulkType" aria-label="Type">${[['auto', 'Series or movies'], ['tv', 'Series only'], ['movie', 'Movies only']].map(([v, l]) => `<option value="${v}"${st.bulkType === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
           <button class="btn" data-x="bulkFind"${T.hasKey() ? '' : ' disabled'}>Find matches</button>
         </div>
@@ -110,12 +117,14 @@ const view = {
       </div>
 
       <h2 id="set-backup">Backup and restore</h2>
-      <p>WatchPulse saves on this device and keeps one copy a day for the last seven days. A backup file is a second safety net.</p>
-      <div class="row"><button class="btn" data-x="copyBk">Copy backup</button><button class="btn" data-x="dlBk">Download backup</button></div>
-      <label class="lbl" for="restoreText">Restore: paste a backup or choose the file</label>
+      <p>WatchPulse saves on this device as you go and keeps one copy a day for the last seven days. A backup file is a second safety net: <b>Download backup</b> saves a file to your Downloads folder, and <b>Copy backup</b> puts the same text on your clipboard to paste into a note.</p>
+      <div class="row"><button class="btn primary" data-x="dlBk">Download backup</button><button class="btn" data-x="copyBk">Copy backup</button></div>
+      <p class="status ${lsGet('wp.backupAt') ? 'ok' : ''}">${lsGet('wp.backupAt') ? 'Last backup: ' + esc(new Date(Number(lsGet('wp.backupAt'))).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })) : 'No backup file made on this device yet.'}</p>
+      ${msg(st.bkMsg)}
+      <label class="lbl" for="restoreText">Restore: choose a backup file, or paste its text and press Restore</label>
       <input class="field" id="restoreFile" type="file">
       <textarea class="field" id="restoreText" style="margin-top:8px">${esc(st.restore)}</textarea>
-      <div class="row"><button class="btn" data-x="restore">Add backup to my lists</button></div>
+      <div class="row"><button class="btn" data-x="restore">Restore from pasted backup</button></div><p class="hint">Restoring adds the backup to your lists. For each title, the newer change wins, and nothing else is removed.</p>
       ${msg(st.restoreMsg)}
       ${st.snaps.length ? `<label class="lbl">Daily copies on this device</label><div class="row">${st.snaps.map((k) => `<button class="btn small" data-x="snap" data-k="${esc(k)}">${st.confirm === k ? 'Press again to go back to ' : ''}${esc(k.slice(5))}</button>`).join('')}</div><p class="hint">Going back replaces your lists with that day's copy. Today's lists are kept as a backup first.</p>` : ''}
 
@@ -143,7 +152,7 @@ const view = {
   },
 };
 
-function clearExplore() { for (const it of live()) if (it.list === 'explore' && !it.staged && !it.discussed && !it.note && !it.audio && !it.ending) delete S.items[it.key]; lsSet('wp.cursor', JSON.stringify({ __kw: (JSON.parse(lsGet('wp.cursor', '{}')) || {}).__kw })); changed(false); }
+function clearExplore() { for (const it of live()) if (it.list === 'explore' && !it.staged && !it.discussed && !it.note && !it.audio && !it.ending && !it.metime) delete S.items[it.key]; lsSet('wp.cursor', JSON.stringify({ __kw: (JSON.parse(lsGet('wp.cursor', '{}')) || {}).__kw })); changed(false); }
 
 function readFile(input) {
   const f = input.files?.[0];
@@ -174,7 +183,7 @@ function checkImport() {
 }
 
 function imdbIndex() { const m = new Map(); for (const it of live()) if (it.imdb) m.set(it.imdb, it); return m; }
-const RANK = { watched: 6, watching: 5, next: 4, metime: 4, later: 3, archived: 2, explore: 1 };
+const RANK = { watched: 6, watching: 5, next: 4, later: 3, archived: 2, explore: 1 };
 
 async function doImport() {
   const pv = st.impPrev;
@@ -185,10 +194,10 @@ async function doImport() {
     const ex = byImdb.get(r.imdb);
     if (ex) {
       if (pv.kind === 'watched' ? ex.list !== 'watched' : (RANK[ex.list] || 0) < RANK.later) { ex.list = pv.kind; ex.listAt = now(); }
-      ex.imdbRating = r.imdbRating ?? ex.imdbRating; ex.myRating = r.myRating ?? ex.myRating;
+      ex.imdbRating = r.imdbRating ?? ex.imdbRating; ex.myRating = r.myRating ?? ex.myRating; if (r.imdbRating != null) ex.imdbAt = now();
       ex.updatedAt = now(); updated++;
     } else {
-      S.items[r.imdb] = { key: r.imdb, type: r.type, imdb: r.imdb, title: r.title, originalTitle: r.originalTitle !== r.title ? r.originalTitle : undefined, year: r.year, imdbRating: r.imdbRating, myRating: r.myRating, runtime: r.runtime, tags: r.tags, list: pv.kind, source: 'imdb', addedAt: now(), listAt: Date.parse(r.date) || now(), updatedAt: now() };
+      S.items[r.imdb] = { key: r.imdb, type: r.type, imdb: r.imdb, title: r.title, originalTitle: r.originalTitle !== r.title ? r.originalTitle : undefined, year: r.year, imdbRating: r.imdbRating, myRating: r.myRating, imdbAt: r.imdbRating != null ? now() : undefined, runtime: r.runtime, tags: r.tags, list: pv.kind, source: 'imdb', addedAt: now(), listAt: Date.parse(r.date) || now(), updatedAt: now() };
       added++;
     }
   }
@@ -284,15 +293,17 @@ function bulkAdd() {
     if (!r.use || !r.pick) continue;
     const target = r.line.list;
     const discussed = target === 'discussed';
-    const list = discussed ? 'explore' : target;
+    const meTag = target === 'metime';
+    const list = discussed ? 'explore' : meTag ? 'later' : target;
     const ex = S.items[r.pick.key];
     if (ex && !ex.deleted) {
       if (discussed) ex.discussed = true;
+      else if (meTag) ex.metime = true;
       else if (ex.list === 'explore' || target === 'watched' || (RANK[list] || 0) > (RANK[ex.list] || 0)) { ex.list = list; ex.listAt = now(); ex.staged = null; delete ex.pool; }
       if (r.line.note) ex.note = [ex.note, r.line.note].filter(Boolean).join('; ');
       ex.updatedAt = now(); moved++;
     } else {
-      S.items[r.pick.key] = { ...r.pick, list, discussed: discussed || undefined, note: r.line.note || undefined, source: 'list', addedAt: now(), listAt: now(), updatedAt: now() };
+      S.items[r.pick.key] = { ...r.pick, list, discussed: discussed || undefined, metime: meTag || undefined, note: r.line.note || undefined, source: 'list', addedAt: now(), listAt: now(), updatedAt: now() };
       delete S.items[r.pick.key].pop; delete S.items[r.pick.key].votes;
       added++;
     }
@@ -315,6 +326,13 @@ async function readIptv(text, name = '') {
 }
 
 // ---------- backup ----------
+function bkDone(text) {
+  lsSet('wp.backupAt', String(now()));
+  const t = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  st.bkMsg = `${text} (${t})`;
+  toast(text.split('.')[0] + '.');
+  redraw();
+}
 function backupText() { return JSON.stringify(compactState(S)); }
 async function restore(text) {
   let data;
@@ -323,7 +341,8 @@ async function restore(text) {
   const r = mergeInto(S, data);
   changed(true); await saveState(S);
   st.restore = '';
-  st.restoreMsg = `Backup added: ${r.added} new titles, ${r.changed} updated.`;
+  st.restoreMsg = `Backup restored: ${r.added} new titles, ${r.changed} updated, nothing removed.`;
+  toast('Backup restored');
   redraw(); render();
 }
 
@@ -388,13 +407,22 @@ async function act(a, x) {
   else if (a === 'iptvGo') { if (!st.iptv.trim()) { st.iptvMsg = '!Choose the file or paste titles first.'; redraw(); return; } readIptv(st.iptv); }
   else if (a === 'iptvClear') { await kvSet('kv', 'iptv', []); await loadIptv(); st.iptvMsg = 'Playlist cleared from this device.'; redraw(); render(); }
   else if (a === 'copyBk') {
-    try { await navigator.clipboard.writeText(backupText()); toast('Backup copied. Paste it somewhere safe.'); }
-    catch { st.restore = backupText(); st.restoreMsg = '!Copying was blocked. The backup is in the box below: select it and copy.'; redraw(); }
+    try { await navigator.clipboard.writeText(backupText()); bkDone('Backup copied to your clipboard. Paste it into a note to keep it.'); }
+    catch { st.restore = backupText(); st.bkMsg = '!Copying was blocked. The backup is in the box below: select all of it and copy.'; redraw(); }
   } else if (a === 'dlBk') {
     const url = URL.createObjectURL(new Blob([backupText()], { type: 'application/json' }));
     const link = document.createElement('a'); link.href = url; link.download = `watchpulse-backup-${localDate()}.json`; document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-  } else if (a === 'restore') { if (st.restore.trim()) restore(st.restore); }
+    bkDone(`Backup saved as watchpulse-backup-${localDate()}.json in your Downloads folder.`);
+  } else if (a === 'restore') { if (st.restore.trim()) restore(st.restore); else { st.restoreMsg = '!The box is empty. Choose a backup file above, or paste a backup into the box first.'; redraw(); } }
+  else if (a === 'omdbSave') {
+    const v = d.querySelector('#omdbKey').value.trim();
+    if (!v) { st.omdbMsg = '!Paste the key first.'; redraw(); return; }
+    st.omdbMsg = 'Checking…'; redraw();
+    try { await Omdb.test(v); lsSet('wp.omdbKey', v); lsSet('wp.omdbStop', null); Omdb.setKey(v); st.omdbMsg = 'Key works. IMDb ratings fill in as you scroll.'; render(); }
+    catch (e) { st.omdbMsg = '!' + (e.message || 'OMDb could not be reached.'); }
+    redraw();
+  } else if (a === 'omdbRemove') { lsSet('wp.omdbKey', null); Omdb.setKey(''); st.omdbMsg = 'OMDb key removed from this device.'; redraw(); }
   else if (a === 'snap') { if (st.confirm === x.dataset.k) goBack(x.dataset.k); else { st.confirm = x.dataset.k; redraw(); } }
   else if (a === 'install') { const p = window.__wpInstall; if (p) { p.prompt(); window.__wpInstall = null; redraw(); } }
 }

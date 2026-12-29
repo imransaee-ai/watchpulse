@@ -4,19 +4,19 @@
 
 import { now, localDate } from './util.js';
 
-export const SCHEMA = 2;
-export const SAVED_LISTS = ['next', 'watching', 'metime', 'later', 'watched', 'archived'];
+export const SCHEMA = 3;
+export const SAVED_LISTS = ['next', 'watching', 'later', 'watched', 'archived'];
 
 // Fields that travel between devices. Everything else (overviews, seasons,
 // providers) is refetched from TMDB when needed.
-const SYNC_FIELDS = ['key', 'type', 'tmdb', 'imdb', 'title', 'originalTitle', 'year', 'poster', 'tags', 'genres', 'imdbRating', 'tmdbRating', 'myRating', 'status', 'list', 'seen', 'ending', 'audio', 'note', 'discussed', 'source', 'addedAt', 'updatedAt', 'deleted', 'listAt'];
+const SYNC_FIELDS = ['key', 'type', 'tmdb', 'imdb', 'title', 'originalTitle', 'year', 'poster', 'tags', 'genres', 'imdbRating', 'tmdbRating', 'myRating', 'status', 'list', 'seen', 'metime', 'lang', 'country', 'imdbAt', 'ending', 'audio', 'note', 'discussed', 'source', 'addedAt', 'updatedAt', 'deleted', 'listAt'];
 
 export function blankState() {
   return { v: SCHEMA, items: {}, prefs: defaultPrefs(), meta: { createdAt: now() } };
 }
 
 export function defaultPrefs() {
-  return { region: 'SA', lang: 'en-US', services: [], servicesInit: false, onlyMyServices: true, minRating: 7, showPosters: true, updatedAt: 0 };
+  return { region: 'SA', lang: 'en-US', services: [], servicesInit: false, onlyMyServices: true, minRating: 7, showPosters: true, exploreLang: '', updatedAt: 0 };
 }
 
 export function migrate(s) {
@@ -31,6 +31,14 @@ export function migrate(s) {
     for (const it of Object.values(s.items)) {
       if (it.status === 'archive') it.list = 'archived';
       it.updatedAt = it.updatedAt || now();
+    }
+  }
+  // Version 3: Me Time became a tag. A title that sat in the old Me Time
+  // list keeps everything it had, moves to Watch Later and gets the tag.
+  if (!s.v || s.v < 3) {
+    for (const it of Object.values(s.items)) {
+      if (it && it.list === 'metime') { it.list = 'later'; it.metime = true; it.updatedAt = now(); }
+      if (it && it.staged === 'metime') { it.staged = null; it.metime = true; }
     }
   }
   s.v = SCHEMA;
@@ -57,7 +65,7 @@ export function compactState(s) {
   const cutoff = now() - 120 * 864e5;
   for (const [k, it] of Object.entries(s.items)) {
     if (it.deleted) { if ((it.updatedAt || 0) > cutoff) items[k] = { key: k, deleted: true, updatedAt: it.updatedAt }; continue; }
-    if (it.list === 'explore' && !it.discussed && !it.note && !it.ending && !it.audio) continue;
+    if (it.list === 'explore' && !it.discussed && !it.note && !it.ending && !it.audio && !it.metime) continue;
     items[k] = compactItem(it);
   }
   return { app: 'WatchPulse', v: SCHEMA, savedAt: now(), prefs: s.prefs, items };
@@ -141,7 +149,12 @@ export function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); e
 export async function loadState() {
   let s = await kvGet('kv', 'state');
   if (!s) { try { const raw = lsGet(LS_KEY); if (raw) s = JSON.parse(raw); } catch { s = null; } }
-  return migrate(s || blankState());
+  // Before converting data from an older version, keep an untouched copy.
+  if (s && s.v && s.v < SCHEMA) await kvSet('kv', 'pre-v' + s.v, JSON.parse(JSON.stringify(s)));
+  const was = s?.v;
+  const out = migrate(s || blankState());
+  if (was && was < SCHEMA) await saveState(out);
+  return out;
 }
 
 export async function saveState(s) {

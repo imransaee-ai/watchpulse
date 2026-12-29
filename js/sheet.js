@@ -37,7 +37,7 @@ function setup() {
     if (x?.dataset.x === 'back') { current = stack.pop(); draw(); return; }
     current?.onClick?.(e, x);
     // Global actions (moving a title) re-draw the sheet after they run.
-    if (e.target.closest('[data-act="pill"]')) setTimeout(() => redrawIfOpen(), 0);
+    if (e.target.closest('[data-act="pill"],[data-act="metime"]')) setTimeout(() => redrawIfOpen(), 0);
   });
   d.addEventListener('change', (e) => current?.onChange?.(e));
   d.addEventListener('input', (e) => current?.onInput?.(e));
