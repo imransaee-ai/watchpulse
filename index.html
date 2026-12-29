@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WatchPulse</title>
+<meta name="description" content="A personal series and movie tracker: discover titles on your streaming services, file them into lists, track seasons and see what is coming.">
+<meta name="theme-color" content="#0c1016">
+<meta name="robots" content="noindex, nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="#" data-act="home" aria-label="WatchPulse home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--accent)"/><path d="M5 17h5l3-7 4 13 3-9 2 3h5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>WatchPulse</span></a>
+    <div class="mode" role="tablist" aria-label="Series or movies">
+      <button role="tab" data-mode="tv" aria-selected="true">Series</button>
+      <button role="tab" data-mode="movie" aria-selected="false">Movies</button>
+    </div>
+    <div class="tools">
+      <span id="syncDot" class="sync-dot" title="Sync status"></span>
+      <button class="icon" data-act="search" aria-label="Search titles"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button>
+      <button class="icon" data-act="settings" aria-label="Settings and imports"><svg viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></button>
+    </div>
+  </div>
+  <nav class="tabs scroll" id="tabs" aria-label="Lists"></nav>
+</header>
+<main id="main"><p class="loading">Loading your lists…</p></main>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<dialog id="sheet" class="sheet" aria-labelledby="sheetTitle"></dialog>
+<noscript><p class="loading">WatchPulse needs JavaScript turned on.</p></noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

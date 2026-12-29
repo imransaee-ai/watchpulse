@@ -1,0 +1,599 @@
+// WatchPulse: main screen, lists, Explore and Upcoming.
+import * as T from './tmdb.js';
+import { loadState, saveState, snapshot, keyFor, lsGet, lsSet, compactState, mergeInto, SAVED_LISTS, kvGet } from './store.js';
+import { esc, debounce, yearOf, localDate, parseDay, addDays, fmtDay, now } from './util.js';
+import { tagsFromIds, genreNames, DISCOVER_GENRES, DISCOVER_WITHOUT, THEMES } from './genres.js';
+import { buildProfile, matchScore, bestRating } from './match.js';
+import { makeIptvMatcher } from './importers.js';
+import * as Sync from './sync.js';
+import { openDetail } from './detail.js';
+import { openSettings } from './settings.js';
+import { openSearch } from './search.js';
+
+export const VERSION = '1.0.0';
+
+export const LISTS = {
+  explore: { label: 'Explore', icon: 'explore' },
+  next: { label: 'Watch Next', short: 'Next', icon: 'next', c: 'var(--next)' },
+  watching: { label: 'Watching', short: 'Watching', icon: 'watching', c: 'var(--watching)' },
+  metime: { label: 'Me Time', short: 'Me time', icon: 'metime', c: 'var(--metime)' },
+  later: { label: 'Watch Later', short: 'Later', icon: 'later', c: 'var(--later)' },
+  watched: { label: 'Watched', short: 'Watched', icon: 'watched', c: 'var(--watched)' },
+  upcoming: { label: 'Upcoming', icon: 'upcoming' },
+  archived: { label: 'Archived', short: 'Archive', icon: 'archived', c: 'var(--archived)' },
+};
+export const PILLS = SAVED_LISTS;
+const TAB_ORDER = ['explore', 'next', 'watching', 'metime', 'later', 'watched', 'upcoming', 'archived'];
+const RANK = { watched: 6, watching: 5, next: 4, metime: 4, later: 3, archived: 2, explore: 1 };
+
+export const ICONS = {
+  next: '<path d="M6 4l10 8-10 8z"/><path d="M19 5v14"/>',
+  watching: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  metime: '<path d="M4 15v-3a8 8 0 0116 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
+  later: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
+  watched: '<path d="M20 6L9 17l-5-5"/>',
+  archived: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8M10 12h4"/>',
+  explore: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
+  upcoming: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  shuffle: '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
+  refresh: '<path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  play: '<path d="M7 4l13 8-13 8z"/>',
+};
+export const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+
+export let S = null;
+export const ui = { mode: 'tv', tab: 'explore', q: '', sort: 'recent', hindi: false, iptv: false, theme: 'foryou', show: 60 };
+export const temp = new Map();
+let profile = {};
+export let iptvMatch = () => false;
+export const scoreOf = (it) => matchScore(it, profile);
+
+const $ = (s, r = document) => r.querySelector(s);
+const main = () => $('#main');
+
+// ---------- saving ----------
+const saveSoon = debounce(async () => {
+  const ok = await saveState(S);
+  if (!ok) toast('Could not save on this device. Copy a backup from Settings.');
+}, 350);
+const syncSoon = debounce(() => syncNow(false), 5000);
+export function changed(sync = true) { saveSoon(); if (sync) syncSoon(); profile = buildProfile(Object.values(S.items)); }
+export function savePrefs() { S.prefs.updatedAt = now(); changed(true); }
+
+export function touch(it) { it.updatedAt = now(); S.items[it.key] = it; temp.delete(it.key); changed(true); }
+
+// ---------- items ----------
+export function live(type) { return Object.values(S.items).filter((i) => !i.deleted && (!type || i.type === type)); }
+export function getItem(key) { const it = S.items[key]; return it && !it.deleted ? it : temp.get(key) || null; }
+
+export function fromTmdb(r, type) {
+  const t = r.media_type === 'tv' || r.media_type === 'movie' ? r.media_type : type;
+  const ids = r.genre_ids || (r.genres || []).map((g) => g.id);
+  return {
+    key: keyFor(t, r.id), type: t, tmdb: r.id, title: r.name || r.title || 'Untitled', originalTitle: (r.original_name || r.original_title) !== (r.name || r.title) ? (r.original_name || r.original_title) : undefined,
+    year: yearOf(r.first_air_date || r.release_date), date: r.first_air_date || r.release_date || '', poster: r.poster_path || null, backdrop: r.backdrop_path || null,
+    genres: ids, tags: tagsFromIds(ids), tmdbRating: r.vote_average ? Math.round(r.vote_average * 10) / 10 : null, votes: r.vote_count || 0,
+    overview: r.overview || '', lang: r.original_language,
+  };
+}
+
+// Puts a title into a list. Works for saved items and for search results.
+export function setList(key, list, { quiet = false } = {}) {
+  const it = getItem(key);
+  if (!it) return;
+  const prev = it.list;
+  if (prev === list) return;
+  it.list = list; it.staged = null; it.listAt = now();
+  if (!it.addedAt) it.addedAt = now();
+  touch(it);
+  render();
+  if (!quiet) toast(`Moved to ${LISTS[list].label}`, prev && prev !== 'explore' ? () => { it.list = prev; touch(it); render(); } : prev === 'explore' ? () => { it.list = 'explore'; touch(it); render(); } : null);
+}
+
+export function removeItem(key) {
+  const it = S.items[key];
+  if (!it) { temp.delete(key); return; }
+  const backup = { ...it };
+  S.items[key] = { key, deleted: true, updatedAt: now() };
+  changed(true); render();
+  toast(`Removed ${backup.title}`, () => { backup.updatedAt = now(); S.items[key] = backup; changed(true); render(); });
+}
+
+// When an IMDb-only item gains its TMDB id, its key changes. A copy already
+// saved under the new key is kept, with the stronger list winning.
+export function rekey(it, newKey, patch) {
+  const old = it.key;
+  const ex = S.items[newKey];
+  if (ex && !ex.deleted) {
+    const keep = (RANK[it.list] || 0) > (RANK[ex.list] || 0) ? it.list : ex.list;
+    Object.assign(ex, patch, { list: keep, imdb: it.imdb || ex.imdb, imdbRating: it.imdbRating ?? ex.imdbRating, myRating: it.myRating ?? ex.myRating, note: [ex.note, it.note].filter(Boolean).join('; ') || undefined, updatedAt: now() });
+  } else {
+    S.items[newKey] = { ...it, ...patch, key: newKey, updatedAt: now() };
+  }
+  if (old !== newKey) S.items[old] = { key: old, deleted: true, updatedAt: now() };
+}
+
+export function statusInfo(it) {
+  const s = it.status;
+  if (!s) return null;
+  if (it.type === 'tv') {
+    if (s === 'Ended') return { t: 'Completed', c: 'ok' };
+    if (s === 'Canceled') return { t: 'Canceled', c: 'no' };
+    if (s === 'Returning Series') return { t: 'Ongoing', c: 'go' };
+    if (s === 'In Production' || s === 'Planned' || s === 'Pilot') return { t: 'Upcoming', c: 'go' };
+    return { t: s, c: '' };
+  }
+  if (s !== 'Released') return { t: s === 'Post Production' || s === 'In Production' ? 'Coming soon' : s, c: 'go' };
+  return null;
+}
+export const ENDINGS = { satisfying: 'Satisfying ending', open: 'Open ending', cliffhanger: 'Cliffhanger', rushed: 'Rushed or bad ending' };
+export const AUDIO = { hindi: 'Hindi audio', hindisubs: 'Hindi subtitles', original: 'Original audio only' };
+
+// ---------- toast ----------
+let toastT;
+export function toast(msg, undo, label = 'Undo') {
+  const el = $('#toast');
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button type="button">${esc(label)}</button>` : ''}`;
+  if (undo) el.querySelector('button').onclick = () => { el.classList.remove('on'); undo(); };
+  el.classList.add('on');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => el.classList.remove('on'), undo ? 6000 : 3200);
+}
+
+// ---------- cards ----------
+function posterHtml(it, size = 'w185') {
+  const src = S.prefs.showPosters !== false && it.poster ? T.poster(it.poster, size) : '';
+  const initials = esc((it.title || '?').split(/\s+/).slice(0, 3).map((w) => w[0]).join(''));
+  return src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async" onerror="this.remove()"><span class="ph" aria-hidden="true">${initials}</span>` : `<span class="ph" aria-hidden="true">${initials}</span>`;
+}
+export { posterHtml };
+
+export function ratingHtml(it) {
+  if (it.imdbRating != null) return `<a class="rate" href="https://www.imdb.com/title/${esc(it.imdb)}/" target="_blank" rel="noopener">★ ${it.imdbRating.toFixed(1)} <small>IMDb</small></a>`;
+  if (it.tmdbRating != null) {
+    const href = it.imdb ? `https://www.imdb.com/title/${esc(it.imdb)}/` : `https://www.imdb.com/find/?q=${encodeURIComponent(it.title + (it.year ? ' ' + it.year : ''))}`;
+    return `<a class="rate" href="${href}" target="_blank" rel="noopener">★ ${it.tmdbRating.toFixed(1)} <small>TMDB</small></a>`;
+  }
+  return '';
+}
+
+export function badgesHtml(it) {
+  const b = [];
+  const st = statusInfo(it);
+  if (st) b.push(`<span class="b ${st.c}">${esc(st.t)}</span>`);
+  if (it.ending && ENDINGS[it.ending]) b.push(`<span class="b ${it.ending === 'satisfying' ? 'ok' : it.ending === 'rushed' || it.ending === 'cliffhanger' ? 'no' : ''}">${esc(ENDINGS[it.ending])}</span>`);
+  if (it.audio === 'hindi') b.push('<span class="b hindi">Hindi audio</span>');
+  else if (it.audio === 'hindisubs') b.push('<span class="b dim">Hindi subtitles</span>');
+  if (iptvMatch(it)) b.push('<span class="b iptv">On IPTV</span>');
+  if (it.discussed) b.push('<span class="b dim">Discussed before</span>');
+  if (it.list === 'explore' && it.lang && it.lang !== 'en') b.push(`<span class="b dim">${esc(langName(it.lang))}</span>`);
+  return b.length ? `<div class="badges">${b.join('')}</div>` : '';
+}
+const LANG = { ko: 'Korean', ja: 'Japanese', hi: 'Hindi', es: 'Spanish', de: 'German', fr: 'French', tr: 'Turkish', it: 'Italian', da: 'Danish', no: 'Norwegian', sv: 'Swedish', zh: 'Chinese', ar: 'Arabic', pt: 'Portuguese', pl: 'Polish', th: 'Thai', ta: 'Tamil', te: 'Telugu', nl: 'Dutch', ru: 'Russian', is: 'Icelandic', fi: 'Finnish', he: 'Hebrew' };
+export const langName = (c) => LANG[c] || c.toUpperCase();
+
+function provHtml(it) {
+  const p = it.prov;
+  if (!p || !p.flat || !p.flat.length) return '';
+  const mine = new Set(S.prefs.services);
+  const list = [...p.flat].sort((a, b) => (mine.has(b.id) - mine.has(a.id))).slice(0, 4);
+  return `<div class="prov">${list.map((x) => `<img src="${esc(T.poster(x.logo, 'w92'))}" alt="${esc(x.name)}" title="${esc(x.name)}" loading="lazy">`).join('')}</div>`;
+}
+
+export function pillsHtml(it, cls = 'pills') {
+  const active = it.list === 'explore' ? it.staged : it.list;
+  return `<div class="${cls}">${PILLS.map((l) => `<button class="pill" style="--c:${LISTS[l].c}" data-act="pill" data-list="${l}" aria-pressed="${active === l}" aria-label="${esc(LISTS[l].label)}">${icon(LISTS[l].icon)}<span>${esc(LISTS[l].short)}</span></button>`).join('')}</div>`;
+}
+
+export function cardHtml(it, opts = {}) {
+  const m = it.list === 'explore' || opts.match ? matchScore(it, profile) : null;
+  const staged = it.list === 'explore' && it.staged;
+  const seasons = it.type === 'tv' && it.seasons ? it.seasons.length : 0;
+  const seen = it.seen ? Object.values(it.seen).filter(Boolean).length : 0;
+  const prog = it.list === 'watching' && seasons ? `<div class="prog" title="${seen} of ${seasons} seasons"><i style="width:${Math.round((seen / seasons) * 100)}%"></i></div><div class="meta">${seen} of ${seasons} seasons watched</div>` : '';
+  const when = opts.when ? `<div class="when">${esc(opts.when)}</div>` : '';
+  return `<article class="card${staged ? ' staged' : ''}" data-key="${esc(it.key)}"${staged ? ` style="--stage:${LISTS[staged].c}"` : ''}>
+    <button class="poster" data-act="open" aria-label="Open ${esc(it.title)}">${posterHtml(it)}${m != null ? `<span class="match${m >= 80 ? ' hi' : ''}">${m}%</span>` : ''}</button>
+    <div class="info">
+      ${when}
+      <h3><button data-act="open">${esc(it.title)}</button></h3>
+      <div class="meta">${it.year ? `<span>${it.year}</span>` : ''}${ratingHtml(it)}${it.myRating != null ? `<span>You ${it.myRating}/10</span>` : ''}</div>
+      ${badgesHtml(it)}${prog}${provHtml(it)}
+    </div>
+    ${pillsHtml(it)}
+    ${staged ? `<button class="go1" data-act="go1" aria-label="Move this one now">${icon('arrow')}</button>` : ''}
+  </article>`;
+}
+
+// ---------- shell ----------
+function renderTabs() {
+  const counts = {};
+  for (const it of live(ui.mode)) counts[it.list] = (counts[it.list] || 0) + 1;
+  $('#tabs').innerHTML = TAB_ORDER.map((t) => `<button role="tab" data-tab="${t}" aria-selected="${ui.tab === t}">${esc(LISTS[t].label)}${counts[t] && t !== 'explore' ? ` <span class="n">${counts[t]}</span>` : ''}</button>`).join('');
+  document.querySelectorAll('.mode button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === ui.mode)));
+}
+
+export function render() {
+  if (!S) return;
+  renderTabs();
+  lsSet('wp.ui', JSON.stringify({ mode: ui.mode, tab: ui.tab, sort: ui.sort, theme: ui.theme }));
+  if (ui.tab === 'explore') renderExplore();
+  else if (ui.tab === 'upcoming') renderUpcoming();
+  else renderList();
+  observeCards();
+}
+
+function filtered(items) {
+  const q = ui.q.trim().toLowerCase();
+  return items.filter((it) => (!q || (it.title || '').toLowerCase().includes(q) || (it.note || '').toLowerCase().includes(q))
+    && (!ui.hindi || it.audio === 'hindi') && (!ui.iptv || iptvMatch(it)));
+}
+
+function sortItems(items, how) {
+  const by = {
+    recent: (a, b) => (b.listAt || b.addedAt || 0) - (a.listAt || a.addedAt || 0),
+    match: (a, b) => matchScore(b, profile) - matchScore(a, profile),
+    rating: (a, b) => (bestRating(b) ?? 0) - (bestRating(a) ?? 0),
+    title: (a, b) => (a.title || '').localeCompare(b.title || ''),
+    year: (a, b) => (b.year || 0) - (a.year || 0),
+  };
+  return items.sort(by[how] || by.recent);
+}
+
+function toolbarHtml(withSurprise) {
+  return `<div class="toolbar">
+    <input class="field filter" type="search" id="filterQ" placeholder="Filter this list" value="${esc(ui.q)}" aria-label="Filter this list">
+    <select class="field" id="sortSel" aria-label="Sort">
+      ${[['recent', 'Recently moved'], ['match', 'Best match'], ['rating', 'Highest rated'], ['year', 'Newest'], ['title', 'Title']].map(([v, l]) => `<option value="${v}"${ui.sort === v ? ' selected' : ''}>${l}</option>`).join('')}
+    </select>
+    ${withSurprise ? `<button class="btn" data-act="surprise">${icon('shuffle')}Surprise me</button>` : ''}
+    <div class="chips scroll">
+      <button class="chip" data-act="fHindi" aria-pressed="${ui.hindi}">Hindi audio</button>
+      <button class="chip" data-act="fIptv" aria-pressed="${ui.iptv}">On my IPTV</button>
+    </div>
+  </div>`;
+}
+
+function renderList() {
+  const items = sortItems(filtered(live(ui.mode).filter((i) => i.list === ui.tab)), ui.sort);
+  const L = LISTS[ui.tab];
+  const what = ui.mode === 'tv' ? 'series' : 'movies';
+  const empty = `<div class="empty"><h3>No ${what} in ${esc(L.label)} yet</h3><p>${ui.tab === 'watched' || ui.tab === 'later' ? 'Import your IMDb lists, or file titles from Explore with the buttons on each card.' : 'File titles here from Explore or search with the buttons on each card.'}</p><div class="row"><button class="btn primary" data-act="tab" data-tab="explore">Go to Explore</button><button class="btn" data-act="settings" data-sec="import">Import lists</button></div></div>`;
+  main().innerHTML = toolbarHtml(['next', 'metime', 'later'].includes(ui.tab)) + (items.length
+    ? `<div class="grid">${items.slice(0, ui.show).map((i) => cardHtml(i, { match: ui.sort === 'match' })).join('')}</div>${items.length > ui.show ? `<div class="more"><button class="btn" data-act="more">Show more (${items.length - ui.show})</button></div>` : ''}`
+    : (ui.q || ui.hindi || ui.iptv ? '<div class="empty"><h3>Nothing matches these filters</h3></div>' : empty));
+}
+
+// ---------- Explore ----------
+const exploreChips = () => [['foryou', 'For you'], ['new', 'New this year'], ['toprated', 'Top rated'], ['trending', 'Trending'], ...THEMES.map((t) => [t.id, t.label])];
+const poolKey = () => `${ui.mode}:${ui.theme}`;
+
+function renderExplore() {
+  const pool = live(ui.mode).filter((i) => i.list === 'explore' && i.pool === poolKey());
+  const items = pool.sort((a, b) => matchScore(b, profile) - matchScore(a, profile));
+  const stagedN = live().filter((i) => i.list === 'explore' && i.staged).length;
+  const top = items.find((i) => !i.staged && i.backdrop);
+  const chips = `<div class="toolbar"><div class="chips scroll">${exploreChips().map(([id, l]) => `<button class="chip" data-act="theme" data-theme="${id}" aria-pressed="${ui.theme === id}">${esc(l)}</button>`).join('')}</div></div>`;
+  const sweep = stagedN ? `<div class="sweep"><button class="btn primary" data-act="sweep">Move categorized (${stagedN}) ${icon('arrow')}</button></div>` : '';
+  let body;
+  if (!T.hasKey()) {
+    body = `<div class="empty"><h3>Add your TMDB key to fill Explore</h3><p>Explore, posters, search and streaming availability come from TMDB. Your key stays on this device.</p><div class="row"><button class="btn primary" data-act="settings" data-sec="tmdb">Add TMDB key</button><button class="btn" data-act="settings" data-sec="import">Import IMDb lists</button></div></div>`;
+  } else if (!items.length) {
+    body = exploreBusy ? '<p class="loading">Finding titles for you…</p>' : `<div class="empty"><h3>No new picks here</h3><p>Try another chip, or allow more services in Settings.</p><div class="row"><button class="btn" data-act="refill">${icon('refresh')}Try again</button></div></div>`;
+  } else {
+    const hero = top ? `<section class="hero">${S.prefs.showPosters !== false ? `<img src="${esc(T.poster(top.backdrop, 'w1280'))}" alt="" onerror="this.remove()">` : ''}<div class="in"><div class="kick">${matchScore(top, profile)}% match · ${esc(genreNames(top.type, top.genres || []).slice(0, 2).join(', '))}</div><h2>${esc(top.title)}</h2><p>${esc(top.overview || '')}</p><div class="row"><button class="btn primary" data-act="open" data-key="${esc(top.key)}">Details</button><button class="btn" data-act="pill" data-list="next" data-key="${esc(top.key)}">${icon('next')}Watch next</button></div></div></section>` : '';
+    body = hero + `<p class="hint">Tap a button on each card to sort it, then move them all at once. ${S.prefs.onlyMyServices && S.prefs.services.length ? 'Showing titles on your services in ' + esc(S.prefs.region) + '.' : ''}</p><div class="grid">${items.map((i) => cardHtml(i)).join('')}</div><div class="more"><button class="btn" data-act="newpicks">${icon('refresh')}New picks</button></div>`;
+  }
+  main().innerHTML = chips + sweep + body;
+  if (T.hasKey() && items.filter((i) => !i.staged).length < 18 && !exploreBusy) refill();
+}
+
+function cursorAll() { try { return JSON.parse(lsGet('wp.cursor', '{}')) || {}; } catch { return {}; } }
+
+async function themeKeywords(themeId) {
+  const th = THEMES.find((t) => t.id === themeId);
+  if (!th) return [];
+  const cache = cursorAll().__kw || {};
+  if (cache[themeId]) return cache[themeId];
+  const ids = [];
+  for (const q of th.q) {
+    try {
+      const r = await T.searchKeyword(q);
+      const hit = (r.results || []).find((k) => k.name.toLowerCase() === q) || (r.results || [])[0];
+      if (hit) ids.push(hit.id);
+    } catch { /* skip */ }
+  }
+  const all = cursorAll(); all.__kw = { ...(all.__kw || {}), [themeId]: ids }; lsSet('wp.cursor', JSON.stringify(all));
+  return ids;
+}
+
+async function exploreQuery(mode, theme) {
+  const p = S.prefs;
+  const q = { sort_by: 'popularity.desc', 'vote_average.gte': p.minRating, 'vote_count.gte': mode === 'tv' ? 120 : 400, without_genres: DISCOVER_WITHOUT[mode].join(','), include_adult: 'false', watch_region: p.region };
+  if (theme === 'foryou') q.with_genres = DISCOVER_GENRES[mode].join('|');
+  else if (theme === 'new') { q.with_genres = DISCOVER_GENRES[mode].join('|'); q[mode === 'tv' ? 'first_air_date.gte' : 'primary_release_date.gte'] = localDate(addDays(new Date(), -365)); q['vote_count.gte'] = 20; q['vote_average.gte'] = Math.min(p.minRating, 6.8); }
+  else if (theme === 'toprated') { q.sort_by = 'vote_average.desc'; q['vote_count.gte'] = mode === 'tv' ? 500 : 2000; q.with_genres = DISCOVER_GENRES[mode].join('|'); }
+  else { const kw = await themeKeywords(theme); if (!kw.length) return null; q.with_keywords = kw.join('|'); q['vote_count.gte'] = mode === 'tv' ? 40 : 150; q['vote_average.gte'] = Math.min(p.minRating, 6.8); }
+  if (p.onlyMyServices && p.services.length) { q.with_watch_providers = p.services.join('|'); q.with_watch_monetization_types = 'flatrate|free|ads'; }
+  return q;
+}
+
+let exploreBusy = false;
+export async function refill(advance = false) {
+  if (exploreBusy || !T.hasKey()) return;
+  exploreBusy = true;
+  const mode = ui.mode, theme = ui.theme, pk = `${mode}:${theme}`;
+  try {
+    const q = theme === 'trending' ? { trending: 1 } : await exploreQuery(mode, theme);
+    if (!q) { toast('That theme is not available right now.'); return; }
+    const sig = JSON.stringify(q);
+    const all = cursorAll();
+    let cur = all[pk] && all[pk].sig === sig ? all[pk] : { sig, page: 0, total: 99 };
+    let added = 0, tries = 0;
+    const need = advance ? 20 : 24 - live(mode).filter((i) => i.list === 'explore' && i.pool === pk && !i.staged).length;
+    while (added < need && cur.page < cur.total && tries < 6) {
+      tries++; cur.page++;
+      const r = theme === 'trending' ? await T.get(`/trending/${mode}/week`, { page: cur.page }, 6 * 3600e3) : await T.discover(mode, { ...q, page: cur.page });
+      cur.total = Math.min(r.total_pages || 1, 50);
+      for (const res of r.results || []) {
+        if (theme === 'trending' && ((res.vote_average || 0) < S.prefs.minRating - 0.5 || (res.genre_ids || []).every((g) => DISCOVER_WITHOUT[mode].includes(g)))) continue;
+        const it = fromTmdb(res, mode);
+        const ex = S.items[it.key];
+        if (ex && !ex.deleted && ex.list !== 'explore') continue;
+        if (ex && !ex.deleted && ex.list === 'explore') { ex.pool = pk; continue; }
+        if (live(mode).some((x) => x.imdb && !x.tmdb && normEq(x, it))) continue;
+        S.items[it.key] = { ...it, list: 'explore', pool: pk, addedAt: now() };
+        added++;
+      }
+    }
+    if (cur.page >= cur.total) cur.page = cur.total;
+    all[pk] = cur; lsSet('wp.cursor', JSON.stringify(all));
+    changed(false);
+  } catch (e) { toast(e.message || 'Explore could not load.'); }
+  finally { exploreBusy = false; if (ui.tab === 'explore' && ui.mode === mode && ui.theme === theme) render(); }
+}
+function normEq(a, b) { return (a.title || '').toLowerCase() === (b.title || '').toLowerCase() && (!a.year || !b.year || Math.abs(a.year - b.year) <= 1); }
+
+function sweep() {
+  const staged = live().filter((i) => i.list === 'explore' && i.staged);
+  if (!staged.length) return;
+  const moves = staged.map((i) => [i, i.staged]);
+  for (const [i, l] of moves) { i.list = l; i.staged = null; i.listAt = now(); i.addedAt = i.addedAt || now(); i.updatedAt = now(); delete i.pool; }
+  changed(true); render();
+  toast(`Moved ${moves.length} ${moves.length === 1 ? 'title' : 'titles'}`, () => { for (const [i, l] of moves) { i.list = 'explore'; i.staged = l; i.pool = poolKey(); i.updatedAt = now(); } changed(true); render(); });
+}
+
+function newPicks() {
+  const pk = poolKey();
+  for (const it of live(ui.mode)) if (it.list === 'explore' && it.pool === pk && !it.staged && !it.discussed && !it.note) delete S.items[it.key];
+  changed(false);
+  render();
+  refill(true);
+}
+
+// ---------- Upcoming ----------
+const upCache = {};
+function renderUpcoming() {
+  const mode = ui.mode;
+  if (!T.hasKey()) { main().innerHTML = `<div class="empty"><h3>Add your TMDB key to see what is coming</h3><div class="row"><button class="btn primary" data-act="settings" data-sec="tmdb">Add TMDB key</button></div></div>`; return; }
+  const c = upCache[mode];
+  if (!c) { main().innerHTML = '<p class="loading">Checking new episodes and release dates…</p>'; loadUpcoming(mode); return; }
+  const groups = new Map();
+  for (const e of c.entries) {
+    const d = parseDay(e.date);
+    const g = d ? d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) : 'Coming back, date not announced';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(e);
+  }
+  const html = [...groups].map(([g, es]) => `<h2 class="month">${esc(g)}</h2><div class="grid">${es.map((e) => cardHtml(getItem(e.key) || e.item, { when: e.label })).join('')}</div>`).join('');
+  main().innerHTML = `<div class="toolbar"><p class="hint" style="margin:0;flex:1">${mode === 'tv' ? 'New episodes of shows in your lists, then new series in your genres, for the next 12 months.' : 'Movies from your lists and new releases in your genres, for the next 12 months.'}</p><button class="btn small" data-act="upRefresh">${icon('refresh')}Refresh</button></div>` + (html || '<div class="empty"><h3>Nothing dated in the next 12 months yet</h3></div>');
+}
+
+async function loadUpcoming(mode) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const until = addDays(today, 365);
+  const inRange = (s) => { const d = parseDay(s); return d && d >= today && d <= until; };
+  const entries = [];
+  try {
+    const tracked = live(mode).filter((i) => ['next', 'watching', 'metime', 'later', 'watched'].includes(i.list) && i.tmdb);
+    await Promise.all(tracked.map(async (it) => {
+      if (mode === 'tv' && (it.status === 'Ended' || it.status === 'Canceled')) return;
+      if (mode === 'movie' && it.status === 'Released') return;
+      try {
+        const d = await T.details(mode, it.tmdb);
+        applyDetails(it, d);
+        if (mode === 'tv') {
+          const n = d.next_episode_to_air;
+          if (n && inRange(n.air_date)) entries.push({ date: n.air_date, key: it.key, label: `${fmtDay(n.air_date)} · Season ${n.season_number}, episode ${n.episode_number}${n.episode_number === 1 ? ' · season premiere' : ''}`, mine: true });
+          else if (!n && d.status === 'Returning Series' && ['watched', 'watching'].includes(it.list)) entries.push({ date: '', key: it.key, label: 'Renewed, no date yet', mine: true });
+        } else if (inRange(d.release_date)) entries.push({ date: d.release_date, key: it.key, label: fmtDay(d.release_date) + ' · release', mine: true });
+      } catch { /* skip one */ }
+    }));
+    const q = { sort_by: 'popularity.desc', with_genres: DISCOVER_GENRES[mode].join('|'), without_genres: DISCOVER_WITHOUT[mode].join(','), include_adult: 'false' };
+    if (mode === 'tv') { q['first_air_date.gte'] = localDate(today); q['first_air_date.lte'] = localDate(until); }
+    else { q['primary_release_date.gte'] = localDate(today); q['primary_release_date.lte'] = localDate(until); }
+    for (let page = 1; page <= 2; page++) {
+      const r = await T.discover(mode, { ...q, page });
+      for (const res of r.results || []) {
+        const it = fromTmdb(res, mode);
+        if (!it.date || !inRange(it.date) || entries.some((e) => e.key === it.key)) continue;
+        const ex = getItem(it.key);
+        const item = ex || it;
+        if (!ex) temp.set(it.key, { ...it, list: null });
+        entries.push({ date: it.date, key: it.key, item, label: `${fmtDay(it.date)} · ${mode === 'tv' ? 'new series' : 'new release'}` });
+      }
+    }
+    changed(false);
+  } catch (e) { toast(e.message || 'Could not load upcoming dates.'); }
+  entries.sort((a, b) => (a.date ? 0 : 1) - (b.date ? 0 : 1) || a.date.localeCompare(b.date) || (b.mine ? 1 : 0) - (a.mine ? 1 : 0));
+  upCache[mode] = { at: now(), entries };
+  if (ui.tab === 'upcoming' && ui.mode === mode) render();
+}
+
+// Copies the useful parts of a TMDB details answer onto an item.
+export function applyDetails(it, d) {
+  if (!d) return;
+  it.status = d.status || it.status;
+  if (d.external_ids?.imdb_id && !it.imdb) it.imdb = d.external_ids.imdb_id;
+  if (d.imdb_id && !it.imdb) it.imdb = d.imdb_id;
+  it.poster = it.poster || d.poster_path; it.backdrop = d.backdrop_path || it.backdrop;
+  if (d.genres?.length) { it.genres = d.genres.map((g) => g.id); it.tags = tagsFromIds(it.genres); }
+  it.overview = d.overview || it.overview;
+  it.tmdbRating = d.vote_average ? Math.round(d.vote_average * 10) / 10 : it.tmdbRating;
+  it.lang = d.original_language || it.lang;
+  if (it.type === 'tv') {
+    it.seasons = (d.seasons || []).filter((s) => s.season_number > 0).map((s) => ({ n: s.season_number, eps: s.episode_count, air: s.air_date, name: s.name }));
+    it.nextEp = d.next_episode_to_air ? { date: d.next_episode_to_air.air_date, s: d.next_episode_to_air.season_number, e: d.next_episode_to_air.episode_number } : null;
+    it.runtime = (d.episode_run_time || [])[0] || it.runtime;
+  } else it.runtime = d.runtime || it.runtime;
+  const pr = d['watch/providers']?.results?.[S.prefs.region];
+  it.prov = { at: now(), link: pr?.link || '', flat: (pr?.flatrate || []).concat(pr?.free || [], pr?.ads || []).map((x) => ({ id: x.provider_id, name: x.provider_name, logo: x.logo_path })), rent: (pr?.rent || []).map((x) => ({ id: x.provider_id, name: x.provider_name, logo: x.logo_path })), buy: (pr?.buy || []).map((x) => ({ id: x.provider_id, name: x.provider_name, logo: x.logo_path })) };
+  const vids = d.videos?.results || [];
+  const tr = vids.find((v) => v.site === 'YouTube' && v.type === 'Trailer' && v.official) || vids.find((v) => v.site === 'YouTube' && v.type === 'Trailer') || vids.find((v) => v.site === 'YouTube' && v.type === 'Teaser');
+  it.trailer = tr ? tr.key : null;
+  it.recs = (d.recommendations?.results || []).slice(0, 14).map((r) => fromTmdb(r, it.type));
+  it.detailAt = now();
+}
+
+// Fills status and streaming logos for cards as they scroll into view.
+let io;
+function observeCards() {
+  if (!T.hasKey() || !('IntersectionObserver' in window)) return;
+  io ||= new IntersectionObserver((ents) => {
+    for (const e of ents) {
+      if (!e.isIntersecting) continue;
+      io.unobserve(e.target);
+      const it = getItem(e.target.dataset.key);
+      if (!it || !it.tmdb || (it.detailAt && now() - it.detailAt < 3 * 864e5)) continue;
+      T.details(it.type, it.tmdb).then((d) => {
+        applyDetails(it, d);
+        changed(false);
+        const el = document.querySelector(`.card[data-key="${CSS.escape(it.key)}"]`);
+        if (el) el.outerHTML = cardHtml(it, { match: it.list === 'explore' || ui.sort === 'match', when: el.querySelector('.when')?.textContent });
+      }).catch(() => {});
+    }
+  }, { rootMargin: '200px' });
+  document.querySelectorAll('.card[data-key]').forEach((c) => io.observe(c));
+}
+
+// ---------- events ----------
+function onClick(e) {
+  const t = e.target.closest('[data-act],[data-tab],[data-mode]');
+  if (!t) return;
+  if (t.dataset.mode && !t.dataset.act) { ui.mode = t.dataset.mode; ui.show = 60; render(); window.scrollTo(0, 0); return; }
+  if (t.dataset.tab && !t.dataset.act) { ui.tab = t.dataset.tab; ui.show = 60; ui.q = ''; render(); window.scrollTo(0, 0); return; }
+  const act = t.dataset.act;
+  const key = t.dataset.key || t.closest('[data-key]')?.dataset.key;
+  if (act === 'home') { e.preventDefault(); ui.tab = 'explore'; render(); window.scrollTo(0, 0); }
+  else if (act === 'tab') { ui.tab = t.dataset.tab; render(); window.scrollTo(0, 0); }
+  else if (act === 'open') openDetail(key);
+  else if (act === 'pill') {
+    const it = getItem(key);
+    if (!it) return;
+    const l = t.dataset.list;
+    if (it.list === 'explore' && !t.closest('.sheet') && !t.closest('.hero')) {
+      it.staged = it.staged === l ? null : l;
+      changed(false);
+      const el = t.closest('.card');
+      if (el) el.outerHTML = cardHtml(it);
+      const n = live().filter((i) => i.list === 'explore' && i.staged).length;
+      const sw = document.querySelector('.sweep');
+      if (n && sw) sw.querySelector('button').innerHTML = `Move categorized (${n}) ${icon('arrow')}`;
+      else render();
+      observeCards();
+    } else setList(key, l);
+  }
+  else if (act === 'go1') { const it = getItem(key); if (it?.staged) setList(key, it.staged); }
+  else if (act === 'sweep') sweep();
+  else if (act === 'theme') { ui.theme = t.dataset.theme; render(); }
+  else if (act === 'refill') refill();
+  else if (act === 'newpicks') newPicks();
+  else if (act === 'more') { ui.show += 60; render(); }
+  else if (act === 'fHindi') { ui.hindi = !ui.hindi; render(); }
+  else if (act === 'fIptv') { ui.iptv = !ui.iptv; render(); }
+  else if (act === 'surprise') {
+    const pool = live(ui.mode).filter((i) => i.list === ui.tab);
+    if (!pool.length) return toast('This list is empty.');
+    openDetail(pool[Math.floor(Math.random() * pool.length)].key);
+  }
+  else if (act === 'upRefresh') { delete upCache[ui.mode]; render(); }
+  else if (act === 'search') openSearch();
+  else if (act === 'settings') openSettings(t.dataset.sec);
+}
+
+// ---------- sync ----------
+let syncing = false;
+export function syncState() {
+  const tok = lsGet('wp.ghToken');
+  return { on: !!tok, at: Number(lsGet('wp.syncAt', 0)) || 0, err: lsGet('wp.syncErr', '') };
+}
+function syncDot(cls) { const d = $('#syncDot'); if (d) { d.className = 'sync-dot ' + (cls || ''); d.title = cls === 'ok' ? 'Synced' : cls === 'busy' ? 'Syncing' : cls === 'err' ? 'Sync problem: see Settings' : ''; } }
+
+export async function syncNow(loud = true) {
+  const tok = lsGet('wp.ghToken');
+  if (!tok || syncing) return;
+  syncing = true; syncDot('busy');
+  try {
+    let id = lsGet('wp.gistId');
+    if (!id) { id = await Sync.findGist(tok); if (id) lsSet('wp.gistId', id); }
+    if (id) {
+      const remote = await Sync.readGist(tok, id);
+      if (remote) { const r = mergeInto(S, remote); if (r.added || r.changed) { await saveState(S); profile = buildProfile(Object.values(S.items)); render(); } }
+      await Sync.writeGist(tok, id, compactState(S));
+    } else {
+      id = await Sync.createGist(tok, compactState(S));
+      lsSet('wp.gistId', id);
+    }
+    lsSet('wp.syncAt', String(now())); lsSet('wp.syncErr', null);
+    syncDot('ok');
+    if (loud) toast('Synced');
+  } catch (e) {
+    lsSet('wp.syncErr', e.message); syncDot('err');
+    if (loud || e.status === 401) toast(e.message);
+  } finally { syncing = false; }
+}
+
+// ---------- IPTV ----------
+export async function loadIptv() {
+  const names = (await kvGet('kv', 'iptv')) || [];
+  iptvMatch = makeIptvMatcher(names);
+  return names.length;
+}
+
+// ---------- services ----------
+export async function ensureServices(force = false) {
+  if (!T.hasKey() || (S.prefs.servicesInit && !force)) return;
+  try {
+    const [a, b] = await Promise.all([T.providerList('tv', S.prefs.region), T.providerList('movie', S.prefs.region)]);
+    const want = /^(netflix|amazon prime video|disney plus|apple tv\+?|apple tv plus|osn\+?|osnplus)$/i;
+    const ids = new Set();
+    for (const p of [...(a.results || []), ...(b.results || [])]) if (want.test(p.provider_name.trim())) ids.add(p.provider_id);
+    if (!S.prefs.servicesInit) { S.prefs.services = [...ids]; S.prefs.servicesInit = true; savePrefs(); }
+  } catch { /* try again next time */ }
+}
+
+// ---------- start ----------
+async function boot() {
+  S = await loadState();
+  try { const u = JSON.parse(lsGet('wp.ui', '{}')) || {}; Object.assign(ui, { mode: u.mode === 'movie' ? 'movie' : 'tv', tab: LISTS[u.tab] ? u.tab : 'explore', sort: u.sort || 'recent', theme: u.theme || 'foryou' }); } catch { /* defaults */ }
+  T.setKey(lsGet('wp.tmdbKey', ''));
+  await loadIptv();
+  profile = buildProfile(Object.values(S.items));
+  document.addEventListener('click', onClick);
+  document.addEventListener('input', debounce((e) => { if (e.target.id === 'filterQ') { ui.q = e.target.value; const pos = e.target.selectionStart; render(); const f = $('#filterQ'); if (f) { f.focus(); f.setSelectionRange(pos, pos); } } }, 250));
+  document.addEventListener('change', (e) => { if (e.target.id === 'sortSel') { ui.sort = e.target.value; render(); } });
+  render();
+  try { await navigator.storage?.persist?.(); } catch { /* optional */ }
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (syncState().on) { syncDot(syncState().err ? 'err' : 'ok'); syncNow(false); }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { saveState(S); } else if (syncState().on) syncNow(false); });
+  window.addEventListener('pagehide', () => saveState(S));
+  await ensureServices();
+  snapshot(S);
+  if (ui.tab === 'explore') render();
+}
+
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__wpInstall = e; });
+boot().catch((e) => { main().innerHTML = `<div class="empty"><h3>WatchPulse could not start</h3><p>${esc(e.message || e)}</p></div>`; });

@@ -1,0 +1,150 @@
+// Title details: where to watch, story, seasons, tags, links, similar titles.
+import * as T from './tmdb.js';
+import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, ratingHtml, badgesHtml, ENDINGS, AUDIO, icon, langName, render, scoreOf, rekey, toast } from './app.js';
+import { esc, fmtDay, debounce } from './util.js';
+import { genreNames } from './genres.js';
+import { openSheet, redrawIfOpen, isOpen } from './sheet.js';
+
+let key = null;
+let more = false;
+
+// Tags on a title that is not in any list yet: keep it, out of sight.
+function ensureSaved(it) {
+  if (!S.items[it.key] || S.items[it.key].deleted) { if (!it.list) it.list = 'explore'; S.items[it.key] = it; temp.delete(it.key); }
+  return S.items[it.key];
+}
+
+export function openDetail(k, push = isOpen('detail') || isOpen('search')) {
+  const it = getItem(k);
+  if (!it) return;
+  key = k; more = false;
+  openSheet(view, { push });
+  load(it);
+}
+
+async function load(it) {
+  if (!T.hasKey()) return;
+  try {
+    if (!it.tmdb && it.imdb) {
+      const r = await T.findImdb(it.imdb);
+      const hit = (it.type === 'tv' ? r.tv_results?.[0] || r.movie_results?.[0] : r.movie_results?.[0] || r.tv_results?.[0]);
+      if (!hit) return;
+      const type = r.tv_results?.[0] === hit ? 'tv' : 'movie';
+      const newKey = `${type}-${hit.id}`;
+      if (S.items[it.key]) { rekey(it, newKey, { type, tmdb: hit.id, poster: hit.poster_path, backdrop: hit.backdrop_path }); changed(true); }
+      key = newKey;
+      it = getItem(newKey) || it;
+    }
+    if (!it.tmdb) return;
+    const fresh = !it.detailAt || Date.now() - it.detailAt > 864e5;
+    const d = await T.details(it.type, it.tmdb, fresh);
+    applyDetails(it, d);
+    if (S.items[it.key]) changed(false);
+    if (isOpen('detail') && key === it.key) redrawIfOpen('detail');
+  } catch (e) { if (e.status !== 404) toast(e.message); }
+}
+
+const ending = (it) => `https://www.google.com/search?q=${encodeURIComponent(`${it.title}${it.year ? ' ' + it.year : ''} ${it.type === 'tv' ? 'series' : 'movie'} ending satisfying or cliffhanger no spoilers`)}`;
+
+function provSection(it) {
+  const p = it.prov;
+  const mine = new Set(S.prefs.services);
+  const row = (arr, kind) => arr.map((x) => `<span class="p${mine.has(x.id) ? ' mine' : ''}"><img src="${esc(T.poster(x.logo, 'w92'))}" alt="" loading="lazy">${esc(x.name)} <small>${kind}</small></span>`).join('');
+  let inner;
+  if (!it.tmdb) inner = '<p class="hint">Link this title to TMDB to see where it streams.</p>';
+  else if (!p) inner = '<p class="hint">Checking…</p>';
+  else if (!p.flat.length && !p.rent.length && !p.buy.length) inner = `<p class="hint">Not on a streaming service in ${esc(S.prefs.region)} right now.</p>`;
+  else inner = `<div class="provs">${row(p.flat, 'Stream')}${p.flat.length ? '' : row(p.rent.slice(0, 3), 'Rent') + row(p.buy.slice(0, 3), 'Buy')}</div>`;
+  const link = p?.link ? `<p class="hint" style="margin-top:8px"><a href="${esc(p.link)}" target="_blank" rel="noopener">All options</a> · Streaming data from JustWatch</p>` : '';
+  return `<section class="sec"><h3>Where to watch in ${S.prefs.region === 'SA' ? 'Saudi Arabia' : esc(S.prefs.region)}</h3>${inner}${link}</section>`;
+}
+
+function seasonsSection(it) {
+  if (it.type !== 'tv' || !it.seasons?.length) return '';
+  const seen = it.seen || {};
+  const n = it.seasons.filter((s) => seen[s.n]).length;
+  return `<section class="sec"><h3>Seasons · ${n} of ${it.seasons.length} watched</h3><div class="seasons">${it.seasons.map((s) => `<label class="season"><input type="checkbox" data-season="${s.n}"${seen[s.n] ? ' checked' : ''}><span>Season ${s.n}<small>${s.eps || '?'} episodes${s.air ? ' · ' + esc(s.air.slice(0, 4)) : ''}</small></span></label>`).join('')}</div><div class="row" style="display:flex;gap:8px;margin-top:8px"><button class="btn small" data-x="allSeasons">Mark all watched</button><button class="btn small" data-x="noSeasons">Clear</button></div>${it.nextEp ? `<p class="hint" style="margin-top:8px">Next episode: season ${it.nextEp.s}, episode ${it.nextEp.e} on ${esc(fmtDay(it.nextEp.date))}</p>` : ''}</section>`;
+}
+
+function segHtml(field, opts, val) {
+  return `<div class="seg" data-field="${field}">${opts.map(([v, l]) => `<button data-x="seg" data-v="${v}" aria-pressed="${(val || '') === v}">${esc(l)}</button>`).join('')}</div>`;
+}
+
+const view = {
+  id: 'detail',
+  title: () => getItem(key)?.title || 'Title',
+  html() {
+    const it = getItem(key);
+    if (!it) return '<p class="loading">This title is no longer in your lists.</p>';
+    const genres = genreNames(it.type, it.genres || []).slice(0, 3).join(', ');
+    const rt = it.runtime ? (it.type === 'tv' ? `${it.runtime} min episodes` : `${Math.floor(it.runtime / 60)} h ${it.runtime % 60} min`) : '';
+    const imdbUrl = it.imdb ? `https://www.imdb.com/title/${esc(it.imdb)}/` : `https://www.imdb.com/find/?q=${encodeURIComponent(it.title)}`;
+    return `
+      <div class="dhero">${it.backdrop && S.prefs.showPosters !== false ? `<img src="${esc(T.poster(it.backdrop, 'w1280'))}" alt="" onerror="this.remove()">` : ''}</div>
+      <div class="dtop"><div class="poster">${posterHtml(it, 'w342')}</div>
+        <div><h1>${esc(it.title)}</h1>
+          <div class="meta">${[it.year, it.type === 'tv' ? 'Series' : 'Movie', genres, rt, it.lang && it.lang !== 'en' ? langName(it.lang) : ''].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('')}</div>
+          <div class="meta" style="margin-top:4px">${ratingHtml(it)}${it.tmdbRating != null && it.imdbRating != null ? `<span>TMDB ${it.tmdbRating.toFixed(1)}</span>` : ''}<span style="color:var(--teal);font-weight:750">${scoreOf(it)}% match</span>${it.myRating != null ? `<span>You rated ${it.myRating}/10</span>` : ''}</div>
+          <div style="margin-top:6px">${badgesHtml(it)}</div>
+        </div></div>
+      ${pillsHtml(it, 'dpills')}
+      ${provSection(it)}
+      <section class="sec"><h3>Story</h3>${it.overview ? `<p class="overview${more ? '' : ' clamp'}">${esc(it.overview)}</p>${it.overview.length > 240 ? `<button class="linkbtn" data-x="more">${more ? 'Show less' : 'Read more'}</button>` : ''}` : '<p class="hint">No summary yet.</p>'}</section>
+      ${seasonsSection(it)}
+      <section class="sec"><h3>Audio</h3>${segHtml('audio', [['', 'Not checked'], ['hindi', AUDIO.hindi], ['hindisubs', AUDIO.hindisubs], ['original', AUDIO.original]], it.audio)}</section>
+      <section class="sec"><h3>${it.type === 'tv' ? 'How it ends' : 'Ending'}</h3>${segHtml('ending', [['', 'Unknown'], ['satisfying', 'Satisfying'], ['open', 'Open ending'], ['cliffhanger', 'Cliffhanger'], ['rushed', 'Rushed or bad']], it.ending)}<p class="hint" style="margin-top:8px"><a href="${ending(it)}" target="_blank" rel="noopener">Check the ending without spoilers</a></p></section>
+      <section class="sec"><h3>Note</h3><textarea class="field" id="dNote" rows="3" placeholder="For example: season 2 is weaker">${esc(it.note || '')}</textarea></section>
+      <section class="sec"><h3>Links</h3><div class="links">${it.trailer ? `<a class="btn" href="https://www.youtube.com/watch?v=${esc(it.trailer)}" target="_blank" rel="noopener">${icon('play')}Trailer</a>` : ''}<a class="btn" href="${imdbUrl}" target="_blank" rel="noopener">IMDb</a>${it.tmdb ? `<a class="btn" href="https://www.themoviedb.org/${it.type}/${it.tmdb}" target="_blank" rel="noopener">TMDB</a>` : ''}</div></section>
+      ${it.recs?.length ? `<section class="sec"><h3>More like this</h3><div class="row-scroll scroll">${it.recs.map((r) => `<button class="mini" data-x="rec" data-k="${esc(r.key)}"><span class="poster">${posterHtml(getItem(r.key) || r)}</span><span>${esc(r.title)}</span><span class="meta">${r.year || ''}${r.tmdbRating ? ' · ★ ' + r.tmdbRating.toFixed(1) : ''}</span></button>`).join('')}</div></section>` : ''}
+      ${S.items[it.key] && !S.items[it.key].deleted ? `<div class="sec"><button class="btn" data-x="remove">Remove from WatchPulse</button></div>` : ''}`;
+  },
+  onClick(e, x) {
+    if (!x) return;
+    const it = getItem(key);
+    if (!it) return;
+    const a = x.dataset.x;
+    if (a === 'more') { more = !more; redrawIfOpen('detail'); }
+    else if (a === 'seg') {
+      const field = x.closest('[data-field]').dataset.field;
+      const saved = ensureSaved(it);
+      saved[field] = x.dataset.v || undefined;
+      touch(saved); redrawIfOpen('detail');
+    } else if (a === 'allSeasons' || a === 'noSeasons') {
+      const saved = ensureSaved(it);
+      saved.seen = {};
+      if (a === 'allSeasons') for (const s of saved.seasons || []) saved.seen[s.n] = true;
+      touch(saved); redrawIfOpen('detail'); nudge(saved);
+    } else if (a === 'rec') {
+      const r = it.recs.find((z) => z.key === x.dataset.k);
+      if (r && !getItem(r.key)) temp.set(r.key, { ...r });
+      if (r) openDetail(r.key, true);
+    } else if (a === 'remove') {
+      removeItem(it.key);
+      document.getElementById('sheet').close();
+    }
+  },
+  onChange(e) {
+    const n = e.target.dataset.season;
+    if (!n) return;
+    const it = ensureSaved(getItem(key));
+    it.seen = { ...(it.seen || {}), [n]: e.target.checked };
+    if (!e.target.checked) delete it.seen[n];
+    touch(it);
+    redrawIfOpen('detail');
+    nudge(it);
+  },
+  onInput: debounce((e) => {
+    if (e.target.id !== 'dNote') return;
+    const it = ensureSaved(getItem(key));
+    it.note = e.target.value.trim() || undefined;
+    touch(it);
+  }, 500),
+};
+
+// Offers the next sensible move after seasons are ticked.
+function nudge(it) {
+  const seen = Object.values(it.seen || {}).filter(Boolean).length;
+  const all = it.seasons?.length && seen >= it.seasons.length;
+  if (all && it.list !== 'watched' && (it.status === 'Ended' || it.status === 'Canceled')) toast('All seasons watched', () => setList(it.key, 'watched'), 'Move to Watched');
+  else if (seen && !['watching', 'watched', 'archived'].includes(it.list)) toast('Started watching?', () => setList(it.key, 'watching'), 'Move to Watching');
+}
