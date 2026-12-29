@@ -60,7 +60,7 @@ export function searchKeyword(q) { return get('/search/keyword', { query: q }, 3
 export function providers(type, id) { return get(`/${type}/${id}/watch/providers`, {}, 2 * 24 * H); }
 
 export function details(type, id, fresh = false) {
-  const extra = type === 'tv' ? 'external_ids,watch/providers,videos,recommendations,content_ratings' : 'external_ids,watch/providers,videos,recommendations,release_dates';
+  const extra = type === 'tv' ? 'external_ids,watch/providers,videos,recommendations,keywords' : 'external_ids,watch/providers,videos,recommendations,keywords';
   return get(`/${type}/${id}`, { append_to_response: extra }, 3 * 24 * H, fresh);
 }
 

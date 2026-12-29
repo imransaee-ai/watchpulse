@@ -1,9 +1,9 @@
 // WatchPulse: main screen, lists, Explore and Upcoming.
 import * as T from './tmdb.js';
 import { loadState, saveState, snapshot, keyFor, lsGet, lsSet, compactState, mergeInto, SAVED_LISTS, kvGet } from './store.js';
-import { esc, debounce, yearOf, localDate, parseDay, addDays, fmtDay, now } from './util.js';
+import { esc, debounce, yearOf, localDate, parseDay, addDays, fmtDay, now, sleep } from './util.js';
 import { tagsFromIds, genreNames, TAG_LABEL, DISCOVER_GENRES, DISCOVER_WITHOUT, THEMES } from './genres.js';
-import { buildProfile, matchScore, bestRating, whyMatch } from './match.js';
+import { buildProfile, matchScore, bestRating, whyMatch, safeToStart, cleanKw } from './match.js';
 import * as Omdb from './omdb.js';
 import { makeIptvMatcher } from './importers.js';
 import * as Sync from './sync.js';
@@ -11,7 +11,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.1.1';
+export const VERSION = '1.2.0';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -34,6 +34,8 @@ export const ICONS = {
   later: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
   ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>',
+  up: '<path d="M7 10v11H3V10zM7 10l4-8a3 3 0 013 3v4h6a2 2 0 012 2l-2 8a2 2 0 01-2 2H7"/>',
+  dn: '<path d="M17 14V3h4v11zM17 14l-4 8a3 3 0 01-3-3v-4H4a2 2 0 01-2-2l2-8a2 2 0 012-2h11"/>',
   watched: '<path d="M20 6L9 17l-5-5"/>',
   archived: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8M10 12h4"/>',
   explore: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
@@ -47,7 +49,7 @@ export const ICONS = {
 export const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
 export let S = null;
-export const ui = { mode: 'tv', tab: 'explore', q: '', sort: 'recent', hindi: false, iptv: false, hideCanceled: false, lang: '', genre: '', mt: '', theme: 'foryou', show: 60, openSeasons: new Set(), openDesc: new Set() };
+export const ui = { mode: 'tv', tab: 'explore', q: '', sort: 'recent', hindi: false, iptv: false, hideCanceled: false, safe: false, origin: '', genre: '', mt: '', theme: 'foryou', show: 60, openSeasons: new Set(), openDesc: new Set() };
 export const temp = new Map();
 let profile = {};
 export let iptvMatch = () => false;
@@ -170,10 +172,24 @@ export function genreLabels(it) {
 
 const COUNTRY = { US: 'US', GB: 'UK', KR: 'Korea', JP: 'Japan', CN: 'China', TW: 'Taiwan', IN: 'India', ES: 'Spain', DE: 'Germany', FR: 'France', TR: 'Turkey', IT: 'Italy', DK: 'Denmark', NO: 'Norway', SE: 'Sweden', CA: 'Canada', AU: 'Australia', MX: 'Mexico', BR: 'Brazil', AR: 'Argentina', SA: 'Saudi Arabia', EG: 'Egypt', TH: 'Thailand', PL: 'Poland', BE: 'Belgium', NL: 'Netherlands', IE: 'Ireland', NZ: 'New Zealand', IS: 'Iceland', FI: 'Finland', IL: 'Israel', HK: 'Hong Kong' };
 export function originLabel(it) {
-  const c = it.country ? COUNTRY[it.country] || it.country : '';
-  const l = it.lang ? langName(it.lang) : '';
-  return [c, l].filter(Boolean).join(' / ');
+  if (it.country) return COUNTRY[it.country] || it.country;
+  return it.lang ? langName(it.lang) : '';
 }
+
+// Where a title is from, grouped the way you browse: K-drama, C-drama and so on.
+const LANG_ORIGIN = { ko: 'KR', zh: 'CN', cn: 'CN', ja: 'JP', hi: 'IN', ta: 'IN', te: 'IN', ml: 'IN', tr: 'TR', th: 'TH', es: 'ES', de: 'DE', fr: 'FR', it: 'IT', da: 'DK', no: 'NO', sv: 'SE', pl: 'PL' };
+const ORIGIN_GROUP = { TW: 'CN', HK: 'CN' };
+export function originKey(it) {
+  const c = it.country || (it.lang && it.lang !== 'en' ? LANG_ORIGIN[it.lang] : '');
+  return c ? ORIGIN_GROUP[c] || c : '';
+}
+const ORIGIN_TV = { KR: 'K-drama', CN: 'C-drama', JP: 'J-drama', TH: 'Thai drama', IN: 'Indian', TR: 'Turkish', ES: 'Spanish', US: 'American', GB: 'British' };
+const ORIGIN_MOVIE = { KR: 'Korean', CN: 'Chinese', JP: 'Japanese', TH: 'Thai', IN: 'Indian', TR: 'Turkish', ES: 'Spanish', US: 'American', GB: 'British' };
+export function originName(code, type) {
+  const m = type === 'tv' ? ORIGIN_TV : ORIGIN_MOVIE;
+  return m[code] || COUNTRY[code] || code;
+}
+export const EXPLORE_ORIGINS = [['', 'From anywhere'], ['KR', 'Korea'], ['CN', 'China'], ['JP', 'Japan'], ['IN', 'India'], ['TR', 'Turkey'], ['ES', 'Spain'], ['US', 'United States'], ['GB', 'United Kingdom'], ['TH', 'Thailand']];
 
 export function statusInfoPublic(it) { return statusInfo(it); }
 
@@ -195,7 +211,6 @@ export function badgesHtml(it, opts = {}) {
 }
 const LANG = { en: 'English', ko: 'Korean', ja: 'Japanese', hi: 'Hindi', es: 'Spanish', de: 'German', fr: 'French', tr: 'Turkish', it: 'Italian', da: 'Danish', no: 'Norwegian', sv: 'Swedish', zh: 'Chinese', cn: 'Cantonese', ar: 'Arabic', pt: 'Portuguese', pl: 'Polish', th: 'Thai', ta: 'Tamil', te: 'Telugu', ml: 'Malayalam', nl: 'Dutch', ru: 'Russian', is: 'Icelandic', fi: 'Finnish', he: 'Hebrew', id: 'Indonesian', tl: 'Filipino', ur: 'Urdu' };
 export const langName = (c) => LANG[c] || String(c).toUpperCase();
-export const EXPLORE_LANGS = [['', 'Any language'], ['en', 'English'], ['ko', 'Korean'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['hi', 'Hindi'], ['es', 'Spanish'], ['tr', 'Turkish'], ['de', 'German'], ['fr', 'French'], ['th', 'Thai']];
 
 function provHtml(it) {
   const p = it.prov;
@@ -219,7 +234,7 @@ function seasonsHtml(it) {
   if (it.type !== 'tv') return '';
   const n = seasonCount(it), seen = seenCount(it), open = ui.openSeasons.has(it.key);
   const pct = n ? Math.round((Math.min(seen, n) / n) * 100) : 0;
-  const grid = open ? (n ? `<div class="sgrid">${it.seasons.map((s) => `<button class="sbtn" data-act="season" data-n="${s.n}" aria-pressed="${!!it.seen?.[s.n]}" title="${s.eps || '?'} episodes">S${s.n}</button>`).join('')}</div><p class="shint">Tap a season to tick it and every season before it. Tap a ticked one to untick it and the ones after.</p>` : `<p class="shint">${it.tmdb ? 'Loading seasons…' : 'Seasons show once this title is linked to TMDB.'}</p>`) : '';
+  const grid = open ? (n ? `<div class="sgrid">${it.seasons.map((s) => `<button class="sbtn" data-act="season" data-n="${s.n}" aria-pressed="${!!it.seen?.[s.n]}" title="${s.eps || '?'} episodes">S${s.n}</button>`).join('')}</div><p class="shint">Tap a season to tick it and the ones before it. The status follows: some seasons means Watching, all seasons of a finished show means Watched.</p>` : `<p class="shint">${it.tmdb ? 'Loading seasons…' : 'Seasons show once this title is linked to TMDB.'}</p>`) : '';
   return `<div class="seas"><button class="seasbtn" data-act="seasons" aria-expanded="${open}"><span>Seasons${n ? ` ${Math.min(seen, n)} of ${n}` : ''}</span>${n ? `<span class="prog"><i style="width:${pct}%"></i></span><span class="pct">${pct}%</span>` : ''}${icon('down')}</button>${grid}</div>`;
 }
 
@@ -240,13 +255,27 @@ export function cardHtml(it, opts = {}) {
       <div class="meta">${meta}</div>
       ${genres ? `<div class="genres">${esc(genres)}</div>` : ''}
       ${badgesHtml(it, { match: m })}
-      <div class="row2">${ended && !it.ending ? `<a class="chk" href="${endingLink(it)}" target="_blank" rel="noopener">Check ending ${icon('ext')}</a>` : ''}${provHtml(it)}</div>
+      <div class="row2">${thumbsHtml(it)}${ended && !it.ending ? `<a class="chk" href="${endingLink(it)}" target="_blank" rel="noopener">Check ending ${icon('ext')}</a>` : ''}${provHtml(it)}</div>
     </div>
     ${desc}
     ${pillsHtml(it)}
     ${seasonsHtml(it)}
     ${staged ? `<button class="go1" data-act="go1" aria-label="Move this one now">${icon('arrow')}</button>` : ''}
   </article>`;
+}
+
+export function thumbsHtml(it) {
+  return `<span class="thumbs" data-key="${esc(it.key)}"><button class="th" data-act="vote" data-v="1" aria-pressed="${it.vote > 0}" aria-label="More like this">${icon('up')}</button><button class="th" data-act="vote" data-v="-1" aria-pressed="${it.vote < 0}" aria-label="Less like this">${icon('dn')}</button></span>`;
+}
+
+// Thumbs up or down teaches Match without moving the title.
+export function vote(key, v) {
+  const it = getItem(key);
+  if (!it) return;
+  it.vote = it.vote === v ? undefined : v;
+  if (!it.list) it.list = 'explore';
+  touch(it);
+  toast(it.vote > 0 ? 'Got it: more like this' : it.vote < 0 ? 'Got it: less like this' : 'Thumbs cleared');
 }
 
 export const endingLink = (it) => `https://www.google.com/search?q=${encodeURIComponent(`${it.title}${it.year ? ' ' + it.year : ''} ${it.type === 'tv' ? 'series' : 'movie'} ending satisfying or cliffhanger no spoilers`)}`;
@@ -270,7 +299,9 @@ export function toggleMeTime(key) {
 }
 
 // Seasons: tapping an unticked season ticks it and every season before it;
-// tapping a ticked one unticks it and every season after it.
+// tapping a ticked one unticks it and every season after it. The status
+// follows: some seasons means Watching, every season of a finished show
+// means Watched. On Explore the status is picked for the Move button.
 export function tapSeason(key, n) {
   const it = getItem(key);
   if (!it || !it.seasons) return;
@@ -281,11 +312,40 @@ export function tapSeason(key, n) {
     if (!on && s.n >= n) delete seen[s.n];
   }
   it.seen = seen;
-  if (!S.items[it.key] || S.items[it.key].deleted) { if (!it.list) it.list = 'watching'; }
-  touch(it);
   const done = seenCount(it), total = seasonCount(it);
-  if (on && done >= total && it.list !== 'watched' && (it.status === 'Ended' || it.status === 'Canceled')) toast('All seasons watched', () => setList(it.key, 'watched'), 'Move to Watched');
-  else if (on && !['watching', 'watched', 'archived'].includes(it.list)) toast(it.list === 'explore' ? 'Seasons saved. Started watching?' : 'Started watching?', () => setList(it.key, 'watching'), 'Move to Watching');
+  const finished = it.status === 'Ended' || it.status === 'Canceled';
+  const want = !done ? null : done >= total && finished ? 'watched' : 'watching';
+  if (want && it.list === 'explore') { it.staged = want; touch(it); return 'staged'; }
+  if (want && !it.list) { it.list = want; it.addedAt = now(); it.listAt = now(); touch(it); toast(`Added to ${LISTS[want].label}`); return 'moved'; }
+  if (want && it.list !== want && it.list !== 'archived' && !(want === 'watching' && it.list === 'watched')) {
+    const prev = it.list;
+    it.list = want; it.listAt = now(); touch(it);
+    toast(`Moved to ${LISTS[want].label}`, () => { it.list = prev; touch(it); render(); });
+    return 'moved';
+  }
+  touch(it);
+  return null;
+}
+
+// Background fill of genres, themes, seasons and status for saved titles
+// that never had details, a few at a time so the app stays quick.
+let enriching = false;
+async function enrichSaved() {
+  if (enriching || !T.hasKey()) return;
+  enriching = true;
+  try {
+    const todo = live().filter((i) => i.tmdb && i.list !== 'explore' && !i.kw).slice(0, 150);
+    let n = 0;
+    const queue = [...todo];
+    await Promise.all(Array.from({ length: 3 }, async () => {
+      while (queue.length) {
+        const it = queue.shift();
+        try { applyDetails(it, await T.details(it.type, it.tmdb)); it.updatedAt = it.updatedAt || now(); n++; } catch { /* skip */ }
+        await sleep(150);
+      }
+    }));
+    if (n) { changed(false); profile = buildProfile(Object.values(S.items)); }
+  } finally { enriching = false; }
 }
 
 // ---------- shell ----------
@@ -307,14 +367,15 @@ export function render() {
 }
 
 // Text filter looks at title, note, genres, country and language.
-function haystack(it) { return [it.title, it.originalTitle, it.note, genreLabels(it).join(' '), originLabel(it), it.lang ? langName(it.lang) : ''].join(' ').toLowerCase(); }
+function haystack(it) { const o = originKey(it); return [it.title, it.originalTitle, it.note, genreLabels(it).join(' '), originLabel(it), o ? originName(o, 'tv') + ' ' + originName(o, 'movie') : '', (it.kw || []).join(' ')].join(' ').toLowerCase(); }
 
 function filtered(items) {
   const q = ui.q.trim().toLowerCase();
   return items.filter((it) => (!q || haystack(it).includes(q))
     && (!ui.hindi || it.audio === 'hindi') && (!ui.iptv || iptvMatch(it))
     && (!ui.hideCanceled || it.status !== 'Canceled')
-    && (!ui.lang || it.lang === ui.lang)
+    && (!ui.origin || originKey(it) === ui.origin)
+    && (!ui.safe || safeToStart(it))
     && (!ui.genre || genreLabels(it).includes(ui.genre))
     && (ui.tab !== 'metime' || !ui.mt || it.list === ui.mt));
 }
@@ -334,14 +395,15 @@ function sortItems(items, how) {
 function chipRows(base) {
   const langs = new Map(), genres = new Map();
   for (const it of base) {
-    if (it.lang) langs.set(it.lang, (langs.get(it.lang) || 0) + 1);
+    const o = originKey(it);
+    if (o) langs.set(o, (langs.get(o) || 0) + 1);
     for (const g of genreLabels(it)) genres.set(g, (genres.get(g) || 0) + 1);
   }
   const top = (m) => [...m].sort((x, y) => y[1] - x[1]);
-  const quick = [['fHindi', 'Hindi audio', ui.hindi], ['fIptv', 'On my IPTV', ui.iptv], ['fCanceled', 'Hide canceled', ui.hideCanceled]];
+  const quick = [['fSafe', 'Safe to start', ui.safe], ['fHindi', 'Hindi audio', ui.hindi], ['fIptv', 'On my IPTV', ui.iptv], ['fCanceled', 'Hide canceled', ui.hideCanceled]];
   const mt = ui.tab === 'metime' ? `<div class="chips scroll">${[['', 'All'], ['next', 'Watch Next'], ['watching', 'Watching'], ['later', 'Watch Later'], ['watched', 'Watched'], ['explore', 'Not sorted']].map(([v, l]) => `<button class="chip" data-act="mt" data-v="${v}" aria-pressed="${ui.mt === v}">${l}</button>`).join('')}</div>` : '';
   return `${mt}<div class="chips scroll">${quick.map(([a, l, on]) => `<button class="chip" data-act="${a}" aria-pressed="${on}">${l}</button>`).join('')}</div>
-    ${genres.size || langs.size ? `<div class="chips scroll">${top(langs).map(([c, n]) => `<button class="chip" data-act="fLang" data-v="${esc(c)}" aria-pressed="${ui.lang === c}">${esc(langName(c))} <small>${n}</small></button>`).join('')}${top(genres).map(([g, n]) => `<button class="chip" data-act="fGenre" data-v="${esc(g)}" aria-pressed="${ui.genre === g}">${esc(g)} <small>${n}</small></button>`).join('')}</div>` : ''}`;
+    ${genres.size || langs.size ? `<div class="chips scroll">${top(langs).map(([c, n]) => `<button class="chip" data-act="fOrigin" data-v="${esc(c)}" aria-pressed="${ui.origin === c}">${esc(originName(c, ui.mode))} <small>${n}</small></button>`).join('')}${top(genres).map(([g, n]) => `<button class="chip" data-act="fGenre" data-v="${esc(g)}" aria-pressed="${ui.genre === g}">${esc(g)} <small>${n}</small></button>`).join('')}</div>` : ''}`;
 }
 
 function toolbarHtml(base) {
@@ -366,7 +428,7 @@ function renderList() {
   const what = ui.mode === 'tv' ? 'series' : 'movies';
   const tip = ui.tab === 'metime' ? 'Tap Me Time on any card to tag it. Tagged titles keep their status and all show here.' : ui.tab === 'watched' || ui.tab === 'later' ? 'Import your IMDb lists, or file titles from Explore with the buttons on each card.' : 'File titles here from Explore or search with the buttons on each card.';
   const empty = `<div class="empty"><h3>No ${what} in ${esc(L.label)} yet</h3><p>${tip}</p><div class="row"><button class="btn primary" data-act="tab" data-tab="explore">Go to Explore</button><button class="btn" data-act="settings" data-sec="import">Import lists</button></div></div>`;
-  const filteredOn = ui.q || ui.hindi || ui.iptv || ui.hideCanceled || ui.lang || ui.genre || ui.mt;
+  const filteredOn = ui.q || ui.hindi || ui.iptv || ui.hideCanceled || ui.safe || ui.origin || ui.genre || ui.mt;
   main().innerHTML = (base.length ? toolbarHtml(base) : '') + (items.length
     ? `<p class="hint">${items.length} ${items.length === 1 ? 'title' : 'titles'}${filteredOn ? ` · <button class="linkbtn" data-act="clearF">Clear filters</button>` : ''}</p><div class="grid">${items.slice(0, ui.show).map((i) => cardHtml(i)).join('')}</div>${items.length > ui.show ? `<div class="more"><button class="btn" data-act="more">Show more (${items.length - ui.show})</button></div>` : ''}`
     : (filteredOn ? '<div class="empty"><h3>Nothing matches these filters</h3><div class="row"><button class="btn" data-act="clearF">Clear filters</button></div></div>' : empty));
@@ -374,14 +436,14 @@ function renderList() {
 
 // ---------- Explore ----------
 const exploreChips = () => [['foryou', 'For you'], ['new', 'New this year'], ['toprated', 'Top rated'], ['trending', 'Trending'], ...THEMES.map((t) => [t.id, t.label])];
-const poolKey = () => `${ui.mode}:${ui.theme}:${S.prefs.exploreLang || ''}`;
+const poolKey = () => `${ui.mode}:${ui.theme}:${S.prefs.exploreOrigin || ''}:${ui.mode === 'tv' && S.prefs.exploreDone ? 'done' : ''}`;
 
 function renderExplore() {
   const pool = live(ui.mode).filter((i) => i.list === 'explore' && i.pool === poolKey());
   const items = pool.sort((a, b) => matchScore(b, profile) - matchScore(a, profile));
   const stagedN = live().filter((i) => i.list === 'explore' && i.staged).length;
   const top = items.find((i) => !i.staged && i.backdrop);
-  const chips = `<div class="toolbar"><select class="field" id="exLang" aria-label="Language">${EXPLORE_LANGS.map(([v, l]) => `<option value="${v}"${(S.prefs.exploreLang || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select><div class="chips scroll">${exploreChips().map(([id, l]) => `<button class="chip" data-act="theme" data-theme="${id}" aria-pressed="${ui.theme === id}">${esc(l)}</button>`).join('')}</div></div>`;
+  const chips = `<div class="toolbar"><select class="field" id="exOrigin" aria-label="Where it is from">${EXPLORE_ORIGINS.map(([v, l]) => `<option value="${v}"${(S.prefs.exploreOrigin || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>${ui.mode === 'tv' ? `<button class="chip" data-act="exDone" aria-pressed="${!!S.prefs.exploreDone}">Completed only</button>` : ''}<div class="chips scroll">${exploreChips().map(([id, l]) => `<button class="chip" data-act="theme" data-theme="${id}" aria-pressed="${ui.theme === id}">${esc(l)}</button>`).join('')}</div></div>`;
   const sweep = stagedN ? `<div class="sweep"><button class="btn primary" data-act="sweep">Move categorized (${stagedN}) ${icon('arrow')}</button></div>` : '';
   let body;
   if (!T.hasKey()) {
@@ -422,7 +484,8 @@ async function exploreQuery(mode, theme) {
   else if (theme === 'new') { q.with_genres = DISCOVER_GENRES[mode].join('|'); q[mode === 'tv' ? 'first_air_date.gte' : 'primary_release_date.gte'] = localDate(addDays(new Date(), -365)); q['vote_count.gte'] = 20; q['vote_average.gte'] = Math.min(p.minRating, 6.8); }
   else if (theme === 'toprated') { q.sort_by = 'vote_average.desc'; q['vote_count.gte'] = mode === 'tv' ? 500 : 2000; q.with_genres = DISCOVER_GENRES[mode].join('|'); }
   else { const kw = await themeKeywords(theme); if (!kw.length) return null; q.with_keywords = kw.join('|'); q['vote_count.gte'] = mode === 'tv' ? 40 : 150; q['vote_average.gte'] = Math.min(p.minRating, 6.8); }
-  if (p.exploreLang) q.with_original_language = p.exploreLang;
+  if (p.exploreOrigin) q.with_origin_country = p.exploreOrigin === 'CN' ? 'CN|TW|HK' : p.exploreOrigin;
+  if (mode === 'tv' && p.exploreDone) q.with_status = '3';
   if (p.onlyMyServices && p.services.length) { q.with_watch_providers = p.services.join('|'); q.with_watch_monetization_types = 'flatrate|free|ads'; }
   return q;
 }
@@ -445,7 +508,7 @@ export async function refill(advance = false) {
       const r = theme === 'trending' ? await T.get(`/trending/${mode}/week`, { page: cur.page }, 6 * 3600e3) : await T.discover(mode, { ...q, page: cur.page });
       cur.total = Math.min(r.total_pages || 1, 50);
       for (const res of r.results || []) {
-        if (theme === 'trending' && S.prefs.exploreLang && res.original_language !== S.prefs.exploreLang) continue;
+        if (theme === 'trending' && S.prefs.exploreOrigin && originKey(fromTmdb(res, mode)) !== S.prefs.exploreOrigin) continue;
         if (theme === 'trending' && ((res.vote_average || 0) < S.prefs.minRating - 0.5 || (res.genre_ids || []).every((g) => DISCOVER_WITHOUT[mode].includes(g)))) continue;
         const it = fromTmdb(res, mode);
         const ex = S.items[it.key];
@@ -463,6 +526,14 @@ export async function refill(advance = false) {
   finally { exploreBusy = false; if (ui.tab === 'explore' && ui.mode === mode && ui.theme === theme) render(); }
 }
 function normEq(a, b) { return (a.title || '').toLowerCase() === (b.title || '').toLowerCase() && (!a.year || !b.year || Math.abs(a.year - b.year) <= 1); }
+
+function updateSweep() {
+  if (ui.tab !== 'explore') return;
+  const n = live().filter((i) => i.list === 'explore' && i.staged).length;
+  const sw = document.querySelector('.sweep');
+  if (n && sw) sw.querySelector('button').innerHTML = `Move categorized (${n}) ${icon('arrow')}`;
+  else render();
+}
 
 function sweep() {
   const staged = live().filter((i) => i.list === 'explore' && i.staged);
@@ -563,6 +634,7 @@ export function applyDetails(it, d) {
   const tr = vids.find((v) => v.site === 'YouTube' && v.type === 'Trailer' && v.official) || vids.find((v) => v.site === 'YouTube' && v.type === 'Trailer') || vids.find((v) => v.site === 'YouTube' && v.type === 'Teaser');
   it.trailer = tr ? tr.key : null;
   it.recs = (d.recommendations?.results || []).slice(0, 14).map((r) => fromTmdb(r, it.type));
+  it.kw = (d.keywords?.results || d.keywords?.keywords || []).map((k) => cleanKw(k.name)).filter(Boolean).slice(0, 15);
   it.detailAt = now();
 }
 
@@ -630,7 +702,7 @@ function onClick(e) {
   const t = e.target.closest('[data-act],[data-tab],[data-mode]');
   if (!t) return;
   if (t.dataset.mode && !t.dataset.act) { ui.mode = t.dataset.mode; ui.show = 60; render(); window.scrollTo(0, 0); return; }
-  if (t.dataset.tab && !t.dataset.act) { ui.tab = t.dataset.tab; ui.show = 60; Object.assign(ui, { q: '', lang: '', genre: '', mt: '' }); render(); window.scrollTo(0, 0); return; }
+  if (t.dataset.tab && !t.dataset.act) { ui.tab = t.dataset.tab; ui.show = 60; Object.assign(ui, { q: '', origin: '', genre: '', mt: '' }); render(); window.scrollTo(0, 0); return; }
   const act = t.dataset.act;
   const key = t.dataset.key || t.closest('[data-key]')?.dataset.key;
   if (act === 'home') { e.preventDefault(); ui.tab = 'explore'; render(); window.scrollTo(0, 0); }
@@ -645,22 +717,22 @@ function onClick(e) {
       changed(false);
       const el = t.closest('.card');
       if (el) el.outerHTML = cardHtml(it);
-      const n = live().filter((i) => i.list === 'explore' && i.staged).length;
-      const sw = document.querySelector('.sweep');
-      if (n && sw) sw.querySelector('button').innerHTML = `Move categorized (${n}) ${icon('arrow')}`;
-      else render();
+      updateSweep();
       observeCards();
     } else setList(key, l);
   }
   else if (act === 'metime') { toggleMeTime(key); if (!t.closest('.sheet')) { if (ui.tab === 'metime') render(); else { renderTabs(); redrawCard(key); } } }
   else if (act === 'seasons') { const it = getItem(key); if (!it) return; ui.openSeasons.has(key) ? ui.openSeasons.delete(key) : ui.openSeasons.add(key); redrawCard(key); if (ui.openSeasons.has(key)) ensureSeasons(it); }
-  else if (act === 'season') { tapSeason(key, Number(t.dataset.n)); redrawCard(key); }
+  else if (act === 'season') { const r = tapSeason(key, Number(t.dataset.n)); if (r === 'staged') { redrawCard(key); updateSweep(); } else if (r === 'moved' && !t.closest('.sheet') && ui.tab !== 'explore' && ui.tab !== 'metime' && ui.tab !== 'upcoming') render(); else { renderTabs(); redrawCard(key); } }
   else if (act === 'desc') { ui.openDesc.has(key) ? ui.openDesc.delete(key) : ui.openDesc.add(key); redrawCard(key); }
   else if (act === 'fCanceled') { ui.hideCanceled = !ui.hideCanceled; render(); }
-  else if (act === 'fLang') { ui.lang = ui.lang === t.dataset.v ? '' : t.dataset.v; render(); }
+  else if (act === 'fOrigin') { ui.origin = ui.origin === t.dataset.v ? '' : t.dataset.v; render(); }
+  else if (act === 'fSafe') { ui.safe = !ui.safe; render(); }
+  else if (act === 'exDone') { S.prefs.exploreDone = !S.prefs.exploreDone; savePrefs(); render(); }
+  else if (act === 'vote') { vote(key, Number(t.dataset.v)); if (!t.closest('.sheet')) redrawCard(key); }
   else if (act === 'fGenre') { ui.genre = ui.genre === t.dataset.v ? '' : t.dataset.v; render(); }
   else if (act === 'mt') { ui.mt = t.dataset.v; render(); }
-  else if (act === 'clearF') { Object.assign(ui, { q: '', hindi: false, iptv: false, hideCanceled: false, lang: '', genre: '', mt: '' }); render(); }
+  else if (act === 'clearF') { Object.assign(ui, { q: '', hindi: false, iptv: false, hideCanceled: false, safe: false, origin: '', genre: '', mt: '' }); render(); }
   else if (act === 'go1') { const it = getItem(key); if (it?.staged) setList(key, it.staged); }
   else if (act === 'sweep') sweep();
   else if (act === 'theme') { ui.theme = t.dataset.theme; render(); }
@@ -742,7 +814,7 @@ async function boot() {
   document.addEventListener('input', debounce((e) => { if (e.target.id === 'filterQ') { ui.q = e.target.value; const pos = e.target.selectionStart; render(); const f = $('#filterQ'); if (f) { f.focus(); f.setSelectionRange(pos, pos); } } }, 250));
   document.addEventListener('change', (e) => {
     if (e.target.id === 'sortSel') { ui.sort = e.target.value; render(); }
-    else if (e.target.id === 'exLang') { S.prefs.exploreLang = e.target.value; savePrefs(); render(); }
+    else if (e.target.id === 'exOrigin') { S.prefs.exploreOrigin = e.target.value; savePrefs(); render(); }
   });
   render();
   try { await navigator.storage?.persist?.(); } catch { /* optional */ }
@@ -752,6 +824,7 @@ async function boot() {
   window.addEventListener('pagehide', () => saveState(S));
   await ensureServices();
   snapshot(S);
+  setTimeout(enrichSaved, 4000);
   if (ui.tab === 'explore') render();
 }
 

@@ -1,6 +1,6 @@
 // Title details: where to watch, story, seasons, tags, links, similar titles.
 import * as T from './tmdb.js';
-import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink } from './app.js';
+import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml } from './app.js';
 import { TAG_LABEL } from './genres.js';
 import { esc, fmtDay, debounce } from './util.js';
 import { openSheet, redrawIfOpen, isOpen } from './sheet.js';
@@ -78,7 +78,7 @@ const view = {
     const it = getItem(key);
     if (!it) return '<p class="loading">This title is no longer in your lists.</p>';
     const genres = genreLabels(it).slice(0, 3).join(', ');
-    const why = whyOf(it).map((t) => TAG_LABEL[t] || t);
+    const why = whyOf(it).map((w) => (w.kind === 'genre' ? TAG_LABEL[w.t] || w.t : w.t));
     const m = scoreOf(it);
     const rt = it.runtime ? (it.type === 'tv' ? `${it.runtime} min episodes` : `${Math.floor(it.runtime / 60)} h ${it.runtime % 60} min`) : '';
     const imdbUrl = it.imdb ? `https://www.imdb.com/title/${esc(it.imdb)}/` : `https://www.imdb.com/find/?q=${encodeURIComponent(it.title)}`;
@@ -89,6 +89,7 @@ const view = {
           <div class="meta">${[it.year, it.type === 'tv' ? 'Series' : 'Movie', originLabel(it), rt].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('<span class="dot">·</span>')}</div>
           ${genres ? `<div class="genres">${esc(genres)}</div>` : ''}
           <div style="margin-top:6px">${badgesHtml(it, { match: m })}</div>
+          <div class="row2" style="margin-top:6px">${thumbsHtml(it)}<span class="hint" style="margin:0">More or less like this</span></div>
           ${why.length ? `<p class="hint" style="margin:6px 0 0">Matches what you like: ${esc(why.join(', '))}</p>` : ''}
         </div></div>
       ${pillsHtml(it, 'dpills')}
