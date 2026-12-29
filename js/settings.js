@@ -152,7 +152,7 @@ const view = {
   },
 };
 
-function clearExplore() { for (const it of live()) if (it.list === 'explore' && !it.staged && !it.discussed && !it.note && !it.audio && !it.ending && !it.metime) delete S.items[it.key]; lsSet('wp.cursor', JSON.stringify({ __kw: (JSON.parse(lsGet('wp.cursor', '{}')) || {}).__kw })); changed(false); }
+function clearExplore() { for (const it of live()) if (it.list === 'explore' && !it.staged && !it.discussed && !it.note && !it.audio && !it.ending && !it.metime && !(it.seen && Object.keys(it.seen).length)) delete S.items[it.key]; lsSet('wp.cursor', JSON.stringify({ __kw: (JSON.parse(lsGet('wp.cursor', '{}')) || {}).__kw })); changed(false); }
 
 function readFile(input) {
   const f = input.files?.[0];

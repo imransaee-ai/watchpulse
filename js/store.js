@@ -65,7 +65,7 @@ export function compactState(s) {
   const cutoff = now() - 120 * 864e5;
   for (const [k, it] of Object.entries(s.items)) {
     if (it.deleted) { if ((it.updatedAt || 0) > cutoff) items[k] = { key: k, deleted: true, updatedAt: it.updatedAt }; continue; }
-    if (it.list === 'explore' && !it.discussed && !it.note && !it.ending && !it.audio && !it.metime) continue;
+    if (it.list === 'explore' && !it.discussed && !it.note && !it.ending && !it.audio && !it.metime && !(it.seen && Object.keys(it.seen).length)) continue;
     items[k] = compactItem(it);
   }
   return { app: 'WatchPulse', v: SCHEMA, savedAt: now(), prefs: s.prefs, items };

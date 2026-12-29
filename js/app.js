@@ -11,7 +11,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.1.1';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -216,7 +216,7 @@ export function seasonCount(it) { return it.type === 'tv' && it.seasons ? it.sea
 export function seenCount(it) { return it.seen ? Object.keys(it.seen).filter((k) => it.seen[k]).length : 0; }
 
 function seasonsHtml(it) {
-  if (it.type !== 'tv' || (it.list === 'explore' && !it.staged) || !it.list) return '';
+  if (it.type !== 'tv') return '';
   const n = seasonCount(it), seen = seenCount(it), open = ui.openSeasons.has(it.key);
   const pct = n ? Math.round((Math.min(seen, n) / n) * 100) : 0;
   const grid = open ? (n ? `<div class="sgrid">${it.seasons.map((s) => `<button class="sbtn" data-act="season" data-n="${s.n}" aria-pressed="${!!it.seen?.[s.n]}" title="${s.eps || '?'} episodes">S${s.n}</button>`).join('')}</div><p class="shint">Tap a season to tick it and every season before it. Tap a ticked one to untick it and the ones after.</p>` : `<p class="shint">${it.tmdb ? 'Loading seasons…' : 'Seasons show once this title is linked to TMDB.'}</p>`) : '';
@@ -285,7 +285,7 @@ export function tapSeason(key, n) {
   touch(it);
   const done = seenCount(it), total = seasonCount(it);
   if (on && done >= total && it.list !== 'watched' && (it.status === 'Ended' || it.status === 'Canceled')) toast('All seasons watched', () => setList(it.key, 'watched'), 'Move to Watched');
-  else if (on && !['watching', 'watched', 'archived'].includes(it.list)) toast('Started watching?', () => setList(it.key, 'watching'), 'Move to Watching');
+  else if (on && !['watching', 'watched', 'archived'].includes(it.list)) toast(it.list === 'explore' ? 'Seasons saved. Started watching?' : 'Started watching?', () => setList(it.key, 'watching'), 'Move to Watching');
 }
 
 // ---------- shell ----------
@@ -475,7 +475,7 @@ function sweep() {
 
 function newPicks() {
   const pk = poolKey();
-  for (const it of live(ui.mode)) if (it.list === 'explore' && it.pool === pk && !it.staged && !it.discussed && !it.note && !it.metime && !it.audio && !it.ending) delete S.items[it.key];
+  for (const it of live(ui.mode)) if (it.list === 'explore' && it.pool === pk && !it.staged && !it.discussed && !it.note && !it.metime && !it.audio && !it.ending && !seenCount(it)) delete S.items[it.key];
   changed(false);
   render();
   refill(true);
