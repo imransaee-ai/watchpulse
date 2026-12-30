@@ -9,7 +9,7 @@ export const SAVED_LISTS = ['next', 'later', 'archived', 'pass', 'watching', 'wa
 
 // Fields that travel between devices. Everything else (overviews, seasons,
 // providers) is refetched from TMDB when needed.
-const SYNC_FIELDS = ['key', 'type', 'tmdb', 'imdb', 'title', 'originalTitle', 'year', 'poster', 'tags', 'genres', 'imdbRating', 'tmdbRating', 'myRating', 'status', 'list', 'seen', 'metime', 'lang', 'country', 'imdbAt', 'vote', 'kw', 'seasonsN', 'myProv', 'ending', 'audio', 'note', 'discussed', 'source', 'addedAt', 'updatedAt', 'deleted', 'listAt'];
+const SYNC_FIELDS = ['key', 'type', 'tmdb', 'imdb', 'title', 'originalTitle', 'year', 'poster', 'tags', 'genres', 'imdbRating', 'tmdbRating', 'myRating', 'status', 'list', 'seen', 'metime', 'lang', 'country', 'imdbAt', 'vote', 'kw', 'seasonsN', 'myProv', 'ai', 'checkedAt', 'endingSrc', 'ending', 'audio', 'note', 'discussed', 'source', 'addedAt', 'updatedAt', 'deleted', 'listAt'];
 
 export function blankState() {
   return { v: SCHEMA, items: {}, prefs: defaultPrefs(), meta: { createdAt: now() } };

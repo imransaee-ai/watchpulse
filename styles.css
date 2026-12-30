@@ -237,3 +237,14 @@ body.me-on .tabs button[aria-selected=true]{border-color:var(--metime)}
 .pills .pill.tag{grid-column:span 2}
 .pill{font-size:13.5px;gap:5px;padding:0 4px}
 @media (max-width:400px){.pill{flex-direction:column;gap:1px;min-height:50px;font-size:12.5px}}
+
+.tablewrap{border:1px solid var(--line);border-radius:14px;margin-bottom:8px}
+.wt{border-collapse:collapse;width:100%;min-width:760px;font-size:14px}
+.wt th,.wt td{padding:9px 10px;text-align:start;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+.wt th{font-size:12.5px;color:var(--mute);font-weight:700;background:var(--bg2)}
+.wt td.name{white-space:normal;min-width:150px;max-width:220px}
+.wt td.name button{font-weight:750;text-align:start}
+.wt td.name small{display:block;color:var(--mute);font-size:12px}
+.wt .name{position:sticky;inset-inline-start:0;background:var(--panel);z-index:1}
+.wt th.name{background:var(--bg2)}
+.btn[data-act=table][aria-pressed=true]{border-color:var(--ink)}

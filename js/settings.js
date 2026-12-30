@@ -2,15 +2,16 @@
 import * as T from './tmdb.js';
 import * as Sync from './sync.js';
 import * as Omdb from './omdb.js';
+import * as Gemini from './gemini.js';
 import { S, live, render, changed, savePrefs, toast, rekey, fromTmdb, ensureServices, syncNow, syncState, loadIptv, LISTS, VERSION } from './app.js';
 import { lsGet, lsSet, kvSet, compactState, mergeInto, listSnapshots, getSnapshot, saveState } from './store.js';
 import { esc, now, localDate } from './util.js';
 import { parseImdbCSV, parseBulkList, parseIptv } from './importers.js';
 import { openSheet, redrawIfOpen } from './sheet.js';
 
-const st = { omdbMsg: '', bkMsg: '', tmdb: '', tmdbMsg: '', gh: '', ghMsg: '', imp: '', impKind: 'auto', impPrev: null, impMsg: '', bulk: '', bulkTarget: 'headings', bulkType: 'auto', rows: null, bulkMsg: '', iptv: '', iptvMsg: '', restore: '', restoreMsg: '', prog: null, provs: null, snaps: [], confirm: '' };
+const st = { geminiMsg: '', omdbMsg: '', bkMsg: '', tmdb: '', tmdbMsg: '', gh: '', ghMsg: '', imp: '', impKind: 'auto', impPrev: null, impMsg: '', bulk: '', bulkTarget: 'headings', bulkType: 'auto', rows: null, bulkMsg: '', iptv: '', iptvMsg: '', restore: '', restoreMsg: '', prog: null, provs: null, snaps: [], confirm: '' };
 const REGIONS = [['SA', 'Saudi Arabia'], ['AE', 'United Arab Emirates'], ['KW', 'Kuwait'], ['QA', 'Qatar'], ['BH', 'Bahrain'], ['EG', 'Egypt'], ['IN', 'India'], ['GB', 'United Kingdom'], ['US', 'United States']];
-const NAV = [['tmdb', 'TMDB key'], ['omdb', 'IMDb ratings'], ['explore', 'Services'], ['sync', 'Sync'], ['import', 'IMDb import'], ['bulk', 'Paste a list'], ['iptv', 'IPTV'], ['backup', 'Backup']];
+const NAV = [['tmdb', 'TMDB key'], ['omdb', 'IMDb ratings'], ['gemini', 'Ending check'], ['explore', 'Services'], ['sync', 'Sync'], ['import', 'IMDb import'], ['bulk', 'Paste a list'], ['iptv', 'IPTV'], ['backup', 'Backup']];
 
 export async function openSettings(sec) {
   openSheet(view);
@@ -56,6 +57,14 @@ const view = {
       <ol><li>Open <a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noopener">omdbapi.com, API Key</a>, choose FREE, and enter your email.</li><li>Open the activation link in the email OMDb sends you. The key is in the same email.</li><li>Paste the key here and press Save.</li></ol>
       <div class="row"><input class="field" style="flex:1 1 220px" id="omdbKey" type="password" autocomplete="off" placeholder="${lsGet('wp.omdbKey') ? 'Key saved on this device' : 'Paste your OMDb key'}" aria-label="OMDb key"><button class="btn primary" data-x="omdbSave">Save</button>${lsGet('wp.omdbKey') ? '<button class="btn" data-x="omdbRemove">Remove</button>' : ''}</div>
       ${msg(st.omdbMsg)}
+
+      <h2 id="set-gemini">Ending check with Gemini</h2>
+      <p>Check all, on any list, can also ask Google's Gemini how each title ends (satisfying, open, cliffhanger or rushed), what's known about the next season, and for a verdict. It needs your own free Gemini key, which stays on this device and is sent only to Google.</p>
+      <ol><li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio, API keys</a> and sign in with your Google account.</li><li>Press Create API key and copy it.</li><li>Paste it here and press Save.</li></ol>
+      <div class="row"><input class="field" style="flex:1 1 220px" id="geminiKey" type="password" autocomplete="off" placeholder="${lsGet('wp.geminiKey') ? 'Key saved on this device' : 'Paste your Gemini key'}" aria-label="Gemini key"><button class="btn primary" data-x="geminiSave">Save</button>${lsGet('wp.geminiKey') ? '<button class="btn" data-x="geminiRemove">Remove</button>' : ''}</div>
+      <label class="lbl" for="geminiModel">Model (leave empty unless a check says the model was not found)</label>
+      <input class="field" id="geminiModel" value="${esc(lsGet('wp.geminiModel', '') || '')}" placeholder="${Gemini.DEFAULT_MODEL}" autocomplete="off">
+      ${msg(st.geminiMsg)}
 
       <h2 id="set-explore">Services and Explore</h2>
       <label class="lbl" for="region">Country for streaming availability</label>
@@ -137,6 +146,7 @@ const view = {
     if (t.id === 'region') { p.region = t.value; p.servicesInit = false; p.services = []; st.provs = null; savePrefs(); ensureServices().then(loadProviders); clearExplore(); }
     else if (t.id === 'onlyMine') { p.onlyMyServices = t.checked; savePrefs(); clearExplore(); }
     else if (t.id === 'minRating') { p.minRating = Number(t.value); savePrefs(); clearExplore(); }
+    else if (t.id === 'geminiModel') { lsSet('wp.geminiModel', t.value.trim() || null); }
     else if (t.id === 'posters') { p.showPosters = t.checked; savePrefs(); }
     else if (t.id === 'impKind') st.impKind = t.value;
     else if (t.id === 'bulkTarget') st.bulkTarget = t.value;
@@ -422,7 +432,15 @@ async function act(a, x) {
     try { await Omdb.test(v); lsSet('wp.omdbKey', v); lsSet('wp.omdbStop', null); Omdb.setKey(v); st.omdbMsg = 'Key works. IMDb ratings fill in as you scroll.'; render(); }
     catch (e) { st.omdbMsg = '!' + (e.message || 'OMDb could not be reached.'); }
     redraw();
-  } else if (a === 'omdbRemove') { lsSet('wp.omdbKey', null); Omdb.setKey(''); st.omdbMsg = 'OMDb key removed from this device.'; redraw(); }
+  } else if (a === 'geminiSave') {
+    const v = d.querySelector('#geminiKey').value.trim();
+    if (!v) { st.geminiMsg = '!Paste the key first.'; redraw(); return; }
+    st.geminiMsg = 'Checking…'; redraw();
+    try { await Gemini.test(v); lsSet('wp.geminiKey', v); Gemini.setKey(v); st.geminiMsg = 'Key works. Use Check all on any list.'; }
+    catch (e) { st.geminiMsg = '!' + (e.message === 'model' ? 'The model was not found. Clear the model box and try again.' : e.message || 'Gemini could not be reached.'); }
+    redraw();
+  } else if (a === 'geminiRemove') { lsSet('wp.geminiKey', null); Gemini.setKey(''); st.geminiMsg = 'Gemini key removed from this device.'; redraw(); }
+  else if (a === 'omdbRemove') { lsSet('wp.omdbKey', null); Omdb.setKey(''); st.omdbMsg = 'OMDb key removed from this device.'; redraw(); }
   else if (a === 'snap') { if (st.confirm === x.dataset.k) goBack(x.dataset.k); else { st.confirm = x.dataset.k; redraw(); } }
   else if (a === 'install') { const p = window.__wpInstall; if (p) { p.prompt(); window.__wpInstall = null; redraw(); } }
 }

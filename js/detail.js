@@ -107,6 +107,7 @@ const view = {
       ${provSection(it)}
       <section class="sec"><h3>Story</h3>${it.overview ? `<p class="overview${more ? '' : ' clamp'}">${esc(it.overview)}</p>${it.overview.length > 240 ? `<button class="linkbtn" data-x="more">${more ? 'Show less' : 'Read more'}</button>` : ''}` : '<p class="hint">No summary yet.</p>'}</section>
       ${seasonsSection(it)}
+      ${it.ai ? `<section class="sec"><h3>Gemini check · ${esc(new Date(it.ai.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))}</h3><p class="overview">${esc(it.ai.note || '')}</p><p class="hint" style="margin-top:6px">${[it.ai.status && 'Status: ' + it.ai.status, it.ai.next && 'Next season: ' + it.ai.next, it.ai.ending && 'Ending: ' + it.ai.ending, it.ai.verdict && 'Verdict: ' + it.ai.verdict].filter(Boolean).map(esc).join(' · ')}</p></section>` : ''}
       <section class="sec"><h3>Audio</h3>${segHtml('audio', [['', 'Not checked'], ['hindi', AUDIO.hindi], ['hindisubs', AUDIO.hindisubs], ['original', AUDIO.original]], it.audio)}</section>
       <section class="sec"><h3>${it.type === 'tv' ? 'How it ends' : 'Ending'}</h3>${segHtml('ending', [['', 'Unknown'], ['satisfying', 'Satisfying'], ['open', 'Open ending'], ['cliffhanger', 'Cliffhanger'], ['rushed', 'Rushed or bad']], it.ending)}<p class="hint" style="margin-top:8px"><a href="${ending(it)}" data-act="google" data-key="${esc(it.key)}" target="_blank" rel="noopener">Google it: spoiler-free review and verdict</a></p></section>
       <section class="sec"><h3>Note</h3><textarea class="field" id="dNote" rows="3" placeholder="For example: season 2 is weaker">${esc(it.note || '')}</textarea></section>
@@ -125,6 +126,7 @@ const view = {
       const field = x.closest('[data-field]').dataset.field;
       const saved = ensureSaved(it);
       saved[field] = x.dataset.v || undefined;
+      if (field === 'ending') saved.endingSrc = undefined;
       touch(saved); redrawIfOpen('detail');
     } else if (a === 'allSeasons' || a === 'noSeasons') {
       const saved = ensureSaved(it);

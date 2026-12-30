@@ -5,13 +5,15 @@ import { esc, debounce, yearOf, localDate, parseDay, addDays, fmtDay, now, sleep
 import { tagsFromIds, genreNames, TAG_LABEL, DISCOVER_GENRES, DISCOVER_WITHOUT, THEMES } from './genres.js';
 import { buildProfile, matchScore, bestRating, whyMatch, safeToStart, cleanKw } from './match.js';
 import * as Omdb from './omdb.js';
+import * as Gemini from './gemini.js';
+import { openCheck } from './check.js';
 import { makeIptvMatcher } from './importers.js';
 import * as Sync from './sync.js';
 import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -51,7 +53,7 @@ export const ICONS = {
 export const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
 export let S = null;
-export const ui = { mode: 'tv', tab: 'explore', q: '', sort: 'recent', hindi: false, iptv: false, me: false, hideCanceled: false, safe: false, origin: '', genre: '', mt: '', theme: 'foryou', show: 60, openDesc: new Set() };
+export const ui = { mode: 'tv', tab: 'explore', q: '', sort: 'recent', hindi: false, iptv: false, me: false, table: false, hideCanceled: false, safe: false, origin: '', genre: '', mt: '', theme: 'foryou', show: 60, openDesc: new Set() };
 export const temp = new Map();
 let profile = {};
 export let iptvMatch = () => false;
@@ -139,6 +141,25 @@ export function statusInfo(it) {
   if (s !== 'Released') return { t: s === 'Post Production' || s === 'In Production' ? 'Coming soon' : s, c: 'go' };
   return null;
 }
+export const VERDICT = { watch: 'Verdict: Watch', continue: 'Verdict: Continue', wait: 'Verdict: Wait', avoid: 'Verdict: Avoid' };
+
+// Next season or episode, from TMDB.
+export function nextBadge(it) {
+  if (it.type !== 'tv') return '';
+  const n = it.nextEp;
+  if (n?.date) { const d = parseDay(n.date); if (d && d >= new Date(new Date().toDateString())) return n.e === 1 ? `Season ${n.s} on ${fmtDay(n.date, { day: 'numeric', month: 'short', year: 'numeric' })}` : `New episodes till ${fmtDay(n.date, { day: 'numeric', month: 'short' })}+`; }
+  if (it.status === 'Returning Series' && it.checkedAt) return 'Renewed, no date yet';
+  return '';
+}
+export function nextText(it) {
+  if (it.type !== 'tv') return it.ai?.next || '';
+  const n = it.nextEp;
+  if (n?.date) return `S${n.s} E${n.e}, ${fmtDay(n.date)}`;
+  if (it.status === 'Returning Series') return it.ai?.next || 'Renewed, no date';
+  if (it.status === 'Ended' || it.status === 'Canceled') return 'None';
+  return it.ai?.next || '';
+}
+
 export const ENDINGS = { satisfying: 'Satisfying ending', open: 'Open ending', cliffhanger: 'Cliffhanger', rushed: 'Rushed or bad ending' };
 export const AUDIO = { hindi: 'Hindi audio', hindisubs: 'Hindi subtitles', original: 'Original audio only' };
 
@@ -209,6 +230,9 @@ export function badgesHtml(it, opts = {}) {
   if (it.ending && ENDINGS[it.ending]) b.push(`<span class="b ${it.ending === 'satisfying' ? 'ok' : it.ending === 'rushed' || it.ending === 'cliffhanger' ? 'no' : ''}">End: ${esc(ENDINGS[it.ending].replace(/ ending$/, ''))}</span>`);
   if (it.audio === 'hindi') b.push('<span class="b hindi">Hindi audio</span>');
   else if (it.audio === 'hindisubs') b.push('<span class="b dim">Hindi subtitles</span>');
+  const nx = nextBadge(it);
+  if (nx) b.push(`<span class="b go">${esc(nx)}</span>`);
+  if (it.ai?.verdict) b.push(`<span class="b ${it.ai.verdict === 'avoid' ? 'no' : it.ai.verdict === 'watch' ? 'ok' : ''}" title="Gemini check">${esc(VERDICT[it.ai.verdict])}</span>`);
   if (iptvMatch(it)) b.push('<span class="b iptv">On IPTV</span>');
   if (it.metime && !ui.me) b.push('<span class="b mt">Me</span>');
   if (it.myRating != null) b.push(`<span class="b dim">You ${it.myRating}/10</span>`);
@@ -424,7 +448,7 @@ function renderTabs() {
 export function render() {
   if (!S) return;
   renderTabs();
-  lsSet('wp.ui', JSON.stringify({ mode: ui.mode, tab: ui.tab, sort: ui.sort, theme: ui.theme, me: ui.me }));
+  lsSet('wp.ui', JSON.stringify({ mode: ui.mode, tab: ui.tab, sort: ui.sort, theme: ui.theme, me: ui.me, table: ui.table }));
   if (ui.tab === 'explore') renderExplore();
   else if (ui.tab === 'upcoming') renderUpcoming();
   else renderList();
@@ -478,7 +502,20 @@ function toolbarHtml(base) {
       ${[['recent', 'Recently moved'], ['match', 'Best match'], ['rating', 'Highest rated'], ['year', 'Newest'], ['title', 'Title']].map(([v, l]) => `<option value="${v}"${ui.sort === v ? ' selected' : ''}>${l}</option>`).join('')}
     </select>
     <button class="btn" data-act="surprise">${icon('shuffle')}Surprise me</button>
+    <button class="btn" data-act="checkAll">${icon('refresh')}Check all</button>
+    <button class="btn" data-act="table" aria-pressed="${ui.table}">${ui.table ? 'Cards' : 'Table'}</button>
   </div>${chipRows(base)}`;
+}
+
+const ago = (t) => { if (!t) return 'Never'; const d = Math.floor((now() - t) / 864e5); return d < 1 ? 'Today' : d === 1 ? 'Yesterday' : `${d} days ago`; };
+function tableHtml(items) {
+  const row = (it) => {
+    const st = statusInfo(it);
+    const n = seasonCount(it);
+    const end = it.ending ? ENDINGS[it.ending].replace(/ ending$/, '') + (it.endingSrc === 'ai' ? ' (Gemini)' : '') : '';
+    return `<tr data-key="${esc(it.key)}"><td class="name"><button data-act="open">${esc(it.title)}</button><small>${it.year || ''}</small></td><td>${st ? `<span class="b ${st.c}">${esc(st.t)}</span>` : ''}</td><td>${n ? `${Math.min(seenCount(it), n)} of ${n}` : ''}</td><td>${esc(nextText(it))}</td><td>${esc(end)}</td><td>${it.ai?.verdict ? esc(VERDICT[it.ai.verdict].replace('Verdict: ', '')) : ''}</td><td>${it.imdbRating != null ? 'IMDb ' + it.imdbRating.toFixed(1) : it.tmdbRating != null ? 'TMDB ' + it.tmdbRating.toFixed(1) : ''}</td><td>${ago(it.checkedAt)}</td></tr>`;
+  };
+  return `<div class="scroll tablewrap"><table class="wt"><thead><tr><th class="name">Title</th><th>Status</th><th>Seasons</th><th>Next</th><th>Ending</th><th>Verdict</th><th>Rating</th><th>Checked</th></tr></thead><tbody>${items.map(row).join('')}</tbody></table></div><p class="hint">Status, seasons and next dates come from TMDB. Ending and verdict come from your Gemini check, or from what you set yourself. Tap a title to open it.</p>`;
 }
 
 function listBase() {
@@ -495,7 +532,7 @@ function renderList() {
   const empty = `<div class="empty"><h3>No ${what} in ${esc(L.label)} yet</h3><p>${tip}</p><div class="row"><button class="btn primary" data-act="tab" data-tab="explore">Go to Explore</button><button class="btn" data-act="settings" data-sec="import">Import lists</button></div></div>`;
   const filteredOn = ui.q || ui.hindi || ui.iptv || ui.hideCanceled || ui.safe || ui.origin || ui.genre || ui.mt;
   main().innerHTML = (base.length ? toolbarHtml(base) : '') + (items.length
-    ? `<p class="hint">${items.length} ${items.length === 1 ? 'title' : 'titles'}${filteredOn ? ` · <button class="linkbtn" data-act="clearF">Clear filters</button>` : ''}</p><div class="grid">${items.slice(0, ui.show).map((i) => cardHtml(i)).join('')}</div>${items.length > ui.show ? `<div class="more"><button class="btn" data-act="more">Show more (${items.length - ui.show})</button></div>` : ''}`
+    ? `<p class="hint">${items.length} ${items.length === 1 ? 'title' : 'titles'}${filteredOn ? ` · <button class="linkbtn" data-act="clearF">Clear filters</button>` : ''}</p>${ui.table ? tableHtml(items.slice(0, ui.show)) : `<div class="grid">${items.slice(0, ui.show).map((i) => cardHtml(i)).join('')}</div>`}${items.length > ui.show ? `<div class="more"><button class="btn" data-act="more">Show more (${items.length - ui.show})</button></div>` : ''}`
     : (filteredOn ? '<div class="empty"><h3>Nothing matches these filters</h3><div class="row"><button class="btn" data-act="clearF">Clear filters</button></div></div>' : empty));
 }
 
@@ -690,6 +727,7 @@ export function applyDetails(it, d) {
   it.country = d.origin_country?.[0] || d.production_countries?.[0]?.iso_3166_1 || it.country;
   if (it.type === 'tv') {
     it.seasons = (d.seasons || []).filter((s) => s.season_number > 0).map((s) => ({ n: s.season_number, eps: s.episode_count, air: s.air_date, name: s.name }));
+    it.lastAir = d.last_air_date || it.lastAir;
     it.nextEp = d.next_episode_to_air ? { date: d.next_episode_to_air.air_date, s: d.next_episode_to_air.season_number, e: d.next_episode_to_air.episode_number } : null;
     it.runtime = (d.episode_run_time || [])[0] || it.runtime;
   } else it.runtime = d.runtime || it.runtime;
@@ -789,6 +827,8 @@ function onClick(e) {
   else if (act === 'desc') { ui.openDesc.has(key) ? ui.openDesc.delete(key) : ui.openDesc.add(key); redrawCard(key); }
   else if (act === 'fCanceled') { ui.hideCanceled = !ui.hideCanceled; render(); }
   else if (act === 'fOrigin') { ui.origin = ui.origin === t.dataset.v ? '' : t.dataset.v; render(); }
+  else if (act === 'checkAll') openCheck();
+  else if (act === 'table') { ui.table = !ui.table; render(); }
   else if (act === 'fSafe') { ui.safe = !ui.safe; render(); }
   else if (act === 'exDone') { S.prefs.exploreDone = !S.prefs.exploreDone; savePrefs(); render(); }
   else if (act === 'vote') { vote(key, Number(t.dataset.v)); if (!t.closest('.sheet')) redrawCard(key); }
@@ -876,9 +916,10 @@ export async function ensureServices(force = false) {
 // ---------- start ----------
 async function boot() {
   S = await loadState();
-  try { const u = JSON.parse(lsGet('wp.ui', '{}')) || {}; Object.assign(ui, { mode: u.mode === 'movie' ? 'movie' : 'tv', tab: TAB_ORDER.includes(u.tab) ? u.tab : u.tab === 'metime' ? 'next' : 'explore', sort: u.sort || 'recent', theme: u.theme || 'foryou', me: !!u.me || u.tab === 'metime' }); } catch { /* defaults */ }
+  try { const u = JSON.parse(lsGet('wp.ui', '{}')) || {}; Object.assign(ui, { mode: u.mode === 'movie' ? 'movie' : 'tv', tab: TAB_ORDER.includes(u.tab) ? u.tab : u.tab === 'metime' ? 'next' : 'explore', sort: u.sort || 'recent', theme: u.theme || 'foryou', me: !!u.me || u.tab === 'metime', table: !!u.table }); } catch { /* defaults */ }
   T.setKey(lsGet('wp.tmdbKey', ''));
   Omdb.setKey(lsGet('wp.omdbKey', ''));
+  Gemini.setKey(lsGet('wp.geminiKey', ''));
   await loadIptv();
   profile = buildProfile(Object.values(S.items));
   document.addEventListener('click', onClick);
