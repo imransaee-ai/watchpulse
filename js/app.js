@@ -11,7 +11,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.3.1';
+export const VERSION = '1.3.2';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -264,7 +264,7 @@ export function cardHtml(it, opts = {}) {
       <div class="meta">${meta}</div>
       ${genres ? `<div class="genres">${esc(genres)}</div>` : ''}
       ${badgesHtml(it, { match: m })}
-      <div class="row2">${thumbsHtml(it)}<a class="chk" href="${endingLink(it)}" target="_blank" rel="noopener">Check ending ${icon('ext')}</a>${provHtml(it)}</div>
+      <div class="row2">${thumbsHtml(it)}<a class="chk" href="${endingLink(it)}" target="_blank" rel="noopener">Google it ${icon('ext')}</a>${provHtml(it)}</div>
     </div>
     ${desc}
     ${pillsHtml(it)}
@@ -287,7 +287,7 @@ export function vote(key, v) {
   toast(it.vote > 0 ? 'Got it: more like this' : it.vote < 0 ? 'Got it: less like this' : 'Thumbs cleared');
 }
 
-export const endingLink = (it) => `https://www.google.com/search?q=${encodeURIComponent(`${it.title}${it.year ? ' ' + it.year : ''} ${it.type === 'tv' ? 'series' : 'movie'} ending satisfying or cliffhanger no spoilers`)}`;
+export const endingLink = (it) => `https://www.google.com/search?q=${encodeURIComponent(`${it.title}${it.year ? ' ' + it.year : ''} ${it.type === 'tv' ? 'series' : 'movie'} ending no spoilers, rating, where to watch Saudi Arabia, worth watching`)}`;
 
 export function redrawCard(key) {
   const it = getItem(key);
