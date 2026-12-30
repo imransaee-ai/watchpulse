@@ -1,24 +1,45 @@
 // Ending and cliffhanger check through Google's Gemini, with a free key
 // Imran pastes in Settings. The key stays on this device and goes only
 // to Google.
-import { lsGet } from './store.js';
+import { lsGet, lsSet } from './store.js';
 import { sleep } from './util.js';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models/';
-export const DEFAULT_MODEL = 'gemini-flash-latest';
-const FALLBACK_MODEL = 'gemini-2.5-flash';
-const LITE_MODEL = 'gemini-2.5-flash-lite';
+// Flash-Lite models have the largest free daily allowance. The first one that
+// works for this key is remembered; a model Google retires is skipped.
+const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
+export const DEFAULT_MODEL = MODELS[0];
+// Google search grounding is not part of Google's free tier, so it is off
+// unless turned on in Settings (it needs billing on the Google account).
+export const useSearch = () => lsGet('wp.geminiSearch') === '1';
+function models() {
+  const own = lsGet('wp.geminiModel');
+  if (own) return [own];
+  const ok = lsGet('wp.geminiWorking');
+  return ok && MODELS.includes(ok) ? [ok, ...MODELS.filter((m) => m !== ok)] : MODELS;
+}
+// Runs fn(model) on each model in turn while Google says the model is missing
+// or has no free allowance; remembers the one that answers.
+async function withModels(fn) {
+  const list = models();
+  let last;
+  for (const m of list) {
+    try { const r = await fn(m); if (list.length > 1) lsSet('wp.geminiWorking', m); return r; }
+    catch (e) { last = e; if (!(e.code === 'model' || e.code === 'limit') || list.length === 1) throw e; }
+  }
+  throw last;
+}
 let key = '';
 export function setKey(k) { key = String(k || '').trim(); }
 export function hasKey() { return !!key; }
 
 export class GeminiError extends Error { constructor(msg, code) { super(msg); this.code = code; } }
 
-function prompt(it) {
+function prompt(it, search) {
   const kind = it.type === 'tv' ? 'TV series' : 'movie';
-  return `Using current web information, check the ${kind} "${it.title}"${it.year ? ` (${it.year})` : ''}. Answer with JSON only, no other text, and no spoilers:
+  return `${search ? 'Using current web information' : 'Using what you know'}, check the ${kind} "${it.title}"${it.year ? ` (${it.year})` : ''}. Answer with JSON only, no other text, and no spoilers:
 {"status":"ended|cancelled|returning|in production|unknown","ending":"satisfying|open|cliffhanger|rushed|unknown","next_season":"a few words, such as 'Season 4 confirmed for 2027' or 'none announced'","verdict":"watch|continue|wait|avoid","note":"one short spoiler-free sentence on how it ends and whether it is worth starting"}
-For an ongoing series, judge the ending of its latest season. Use "cliffhanger" only when a season or the series ends on a major unresolved hook. Keep confirmed news apart from rumours.`;
+For an ongoing series, judge the ending of its latest season. Use "cliffhanger" only when a season or the series ends on a major unresolved hook. Keep confirmed news apart from rumours. If you are not sure, use "unknown" rather than guessing.`;
 }
 
 async function call(model, body, k = key) {
@@ -40,11 +61,11 @@ async function call(model, body, k = key) {
   try { j = await res.json(); } catch { j = null; }
   if (res.ok) return j;
   const msg = j?.error?.message || '';
-  const g = msg ? ` Google said: "${msg.replace(/\s+/g, ' ').slice(0, 160)}"` : ` (error ${res.status})`;
+  const g = msg ? ` Google said: "${msg.replace(/\s+/g, ' ').replace(/https?:\S+/g, '').trim().slice(0, 300)}"` : ` (error ${res.status})`;
   if (res.status === 429) throw new GeminiError('Gemini is busy or the free limit is used up.' + g, 'limit');
   if (res.status === 400 && /api key/i.test(msg)) throw new GeminiError('Gemini did not accept the key. Check it in Settings.' + g, 'key');
   if (res.status === 403) throw new GeminiError('This Gemini key is not allowed to make this call.' + g, 'key');
-  if (res.status === 404) throw new GeminiError('model', 'model');
+  if (res.status === 404) throw new GeminiError(`The model "${model}" is not available to this key.`, 'model');
   throw new GeminiError(msg || `Gemini answered with an error (${res.status}).`, res.status === 400 ? 'bad' : 'other');
 }
 
@@ -66,54 +87,56 @@ const VERDICTS = new Set(['watch', 'continue', 'wait', 'avoid']);
 // Returns a small, checked record, or throws a GeminiError that says why.
 export async function check(it) {
   if (!key) return null;
-  let model = lsGet('wp.geminiModel') || DEFAULT_MODEL;
-  const base = { contents: [{ parts: [{ text: prompt(it) }] }], generationConfig: { temperature: 0.2 } };
-  let j, r = null, tool = true, limitWait = false, lite = false, netRetry = false;
-  for (let attempt = 0; attempt < 6 && !r; attempt++) {
-    try {
-      // With Google Search grounding first; without it if the key's plan refuses it
-      // or the grounded answer can't be read.
-      j = await call(model, tool ? { ...base, tools: [{ google_search: {} }] } : base);
-      r = parse(j);
-      if (!r) { if (!tool) break; tool = false; }
-    } catch (e) {
-      // Out of quota: search grounding has its own, smaller free limit, so try
-      // without it, then on the lighter model, before giving up.
-      if (e.code === 'limit' && tool) { tool = false; continue; }
-      if (e.code === 'limit' && !lite && !lsGet('wp.geminiModel')) { lite = true; model = LITE_MODEL; continue; }
-      if (e.code === 'limit' && !limitWait) { limitWait = true; await sleep(20000); continue; }
-      if (e.code === 'bad' && tool) { tool = false; continue; }
-      if (e.code === 'net' && !netRetry) { netRetry = true; tool = false; await sleep(3000); continue; }
-      if (e.code === 'model' && model === DEFAULT_MODEL) { model = FALLBACK_MODEL; continue; }
-      if (e.code === 'model') throw new GeminiError(`The Gemini model "${model}" was not found. Clear the model box in Settings.`, 'key');
-      throw e;
+  const search = useSearch();
+  return withModels(async (model) => {
+    const base = { contents: [{ parts: [{ text: prompt(it, search) }] }], generationConfig: { temperature: 0.2 } };
+    let j, r = null, tool = search, limitWait = false, netRetry = false;
+    for (let attempt = 0; attempt < 5 && !r; attempt++) {
+      try {
+        j = await call(model, tool ? { ...base, tools: [{ google_search: {} }] } : base);
+        r = parse(j);
+        if (!r) { if (!tool) break; tool = false; }
+      } catch (e) {
+        if ((e.code === 'limit' || e.code === 'bad') && tool) { tool = false; continue; } // search refused: ask without it
+        if (e.code === 'net' && !netRetry) { netRetry = true; await sleep(3000); continue; }
+        if (e.code === 'limit' && attempt > 0 && !limitWait) { limitWait = true; await sleep(20000); continue; }
+        throw e;
+      }
     }
-  }
-  if (!r) throw new GeminiError(why(j), 'parse');
-  const s = (v) => String(v || '').toLowerCase().trim();
-  return {
-    status: s(r.status).slice(0, 20),
-    ending: ENDINGS.has(s(r.ending)) ? s(r.ending) : '',
-    next: String(r.next_season || '').slice(0, 80),
-    verdict: VERDICTS.has(s(r.verdict)) ? s(r.verdict) : '',
-    note: String(r.note || '').slice(0, 220),
-    at: Date.now(),
-  };
+    if (!r) throw new GeminiError(why(j), 'parse');
+    const s = (v) => String(v || '').toLowerCase().trim();
+    return {
+      status: s(r.status).slice(0, 20),
+      ending: ENDINGS.has(s(r.ending)) ? s(r.ending) : '',
+      next: String(r.next_season || '').slice(0, 80),
+      verdict: VERDICTS.has(s(r.verdict)) ? s(r.verdict) : '',
+      note: String(r.note || '').slice(0, 220),
+      model,
+      at: Date.now(),
+    };
+  });
 }
 
 export async function test(k) {
-  await call(lsGet('wp.geminiModel') || DEFAULT_MODEL, { contents: [{ parts: [{ text: 'Reply with OK.' }] }] }, k);
+  const prev = key; key = k;
+  try { await withModels((m) => call(m, { contents: [{ parts: [{ text: 'Reply with OK.' }] }] })); }
+  finally { key = prev; }
   return true;
 }
 
-// Step-by-step test for Settings: a plain question, then one with web search,
-// then a real title. Returns lines to show as they are.
+// Step-by-step test for Settings. Returns lines to show as they are.
 export async function diagnose(onLine) {
-  const model = lsGet('wp.geminiModel') || DEFAULT_MODEL;
   const step = async (label, fn) => { const t0 = Date.now(); try { const r = await fn(); onLine(`OK: ${label} (${((Date.now() - t0) / 1000).toFixed(1)}s)${r ? ' · ' + r : ''}`); return true; } catch (e) { onLine(`Failed: ${label}. ${e.message}`); return false; } };
-  onLine(`Model: ${model}`);
-  const a = await step('plain question', async () => { const j = await call(model, { contents: [{ parts: [{ text: 'Reply with OK.' }] }] }); return answerText(j).trim().slice(0, 30); });
-  const b = await step('question with Google search', async () => { const j = await call(model, { contents: [{ parts: [{ text: 'Is the TV series Dark (2017) finished? One short sentence.' }] }], tools: [{ google_search: {} }] }); return answerText(j).trim().slice(0, 60); });
-  await step('full check of Dark (2017)', async () => { const r = await check({ title: 'Dark', year: 2017, type: 'tv' }); return `ending ${r.ending || 'unknown'}, verdict ${r.verdict || 'none'}`; });
-  return a && b;
+  await step('models this key can use', async () => {
+    const res = await fetch(`${API.replace(/\/models\/$/, '/models')}?pageSize=200`, { headers: { 'x-goog-api-key': key } });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new GeminiError(j?.error?.message || `error ${res.status}`, 'other');
+    const names = (j.models || []).map((m) => m.name.replace('models/', ''));
+    const have = MODELS.filter((m) => names.includes(m));
+    return have.length ? have.join(', ') : `${names.length} models, none of the Flash-Lite ones`;
+  });
+  await step('plain question', () => withModels(async (m) => { const j = await call(m, { contents: [{ parts: [{ text: 'Reply with OK.' }] }] }); return `${m} said "${answerText(j).trim().slice(0, 20)}"`; }));
+  if (useSearch()) await step('question with Google search', () => withModels(async (m) => { const j = await call(m, { contents: [{ parts: [{ text: 'Is the TV series Dark (2017) finished? One short sentence.' }] }], tools: [{ google_search: {} }] }); return answerText(j).trim().slice(0, 60); }));
+  else onLine('Skipped: Google search is off. It is not part of Google\'s free tier.');
+  await step('full check of Dark (2017)', async () => { const r = await check({ title: 'Dark', year: 2017, type: 'tv' }); return `${r.model}: ending ${r.ending || 'unknown'}, verdict ${r.verdict || 'none'}`; });
 }

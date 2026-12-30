@@ -62,8 +62,10 @@ const view = {
       <p>Check all, on any list, can also ask Google's Gemini how each title ends (satisfying, open, cliffhanger or rushed), what's known about the next season, and for a verdict. It needs your own free Gemini key, which stays on this device and is sent only to Google.</p>
       <ol><li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio, API keys</a> and sign in with your Google account.</li><li>Press Create API key and copy it.</li><li>Paste it here and press Save.</li></ol>
       <div class="row"><input class="field" style="flex:1 1 220px" id="geminiKey" type="password" autocomplete="off" placeholder="${lsGet('wp.geminiKey') ? 'Key saved on this device' : 'Paste your Gemini key'}" aria-label="Gemini key"><button class="btn primary" data-x="geminiSave">Save</button>${lsGet('wp.geminiKey') ? '<button class="btn" data-x="geminiRemove">Remove</button>' : ''}</div>
-      <label class="lbl" for="geminiModel">Model (leave empty unless a check says the model was not found)</label>
-      <input class="field" id="geminiModel" value="${esc(lsGet('wp.geminiModel', '') || '')}" placeholder="${Gemini.DEFAULT_MODEL}" autocomplete="off">
+      <p class="hint">This uses Google's free tier at no cost. The app picks the Flash-Lite model, which has Google's largest free daily allowance. Gemini answers from what it knows, and TMDB still supplies the latest season dates.</p>
+      <label class="toggle"><input type="checkbox" id="geminiSearch"${lsGet('wp.geminiSearch') === '1' ? ' checked' : ''}> Also search Google for fresher news (not free: needs billing turned on in Google AI Studio)</label>
+      <label class="lbl" for="geminiModel">Model (leave empty; the app picks a free one)</label>
+      <input class="field" id="geminiModel" value="${esc(lsGet('wp.geminiModel', '') || '')}" placeholder="Automatic (${Gemini.DEFAULT_MODEL})" autocomplete="off">
       ${msg(st.geminiMsg)}
       ${lsGet('wp.geminiKey') ? `<div class="row"><button class="btn" data-x="geminiDiag"${st.diagRunning ? ' disabled' : ''}>${st.diagRunning ? 'Testing…' : 'Test Gemini step by step'}</button></div>` : ''}
       ${st.diag?.length ? `<div class="box diag">${st.diag.map((l) => `<p class="${l.startsWith('Failed') ? 'err' : ''}">${esc(l)}</p>`).join('')}</div>` : ''}
@@ -149,6 +151,7 @@ const view = {
     else if (t.id === 'onlyMine') { p.onlyMyServices = t.checked; savePrefs(); clearExplore(); }
     else if (t.id === 'minRating') { p.minRating = Number(t.value); savePrefs(); clearExplore(); }
     else if (t.id === 'geminiModel') { lsSet('wp.geminiModel', t.value.trim() || null); }
+    else if (t.id === 'geminiSearch') { lsSet('wp.geminiSearch', t.checked ? '1' : null); }
     else if (t.id === 'posters') { p.showPosters = t.checked; savePrefs(); }
     else if (t.id === 'impKind') st.impKind = t.value;
     else if (t.id === 'bulkTarget') st.bulkTarget = t.value;
@@ -439,7 +442,7 @@ async function act(a, x) {
     if (!v) { st.geminiMsg = '!Paste the key first.'; redraw(); return; }
     st.geminiMsg = 'Checking…'; redraw();
     try { await Gemini.test(v); lsSet('wp.geminiKey', v); Gemini.setKey(v); st.geminiMsg = 'Key works. Use Check all on any list.'; }
-    catch (e) { st.geminiMsg = '!' + (e.message === 'model' ? 'The model was not found. Clear the model box and try again.' : e.message || 'Gemini could not be reached.'); }
+    catch (e) { st.geminiMsg = '!' + (e.message || 'Gemini could not be reached.'); }
     redraw();
   } else if (a === 'geminiDiag') {
     st.diag = []; st.diagRunning = true; redraw();

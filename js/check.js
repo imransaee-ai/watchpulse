@@ -113,7 +113,7 @@ const view = {
       <p>Refreshes every ${st.mode === 'tv' ? 'series' : 'movie'} in ${esc(LISTS[st.list]?.label || '')}${ui.me ? ' (your Me list)' : ''} in one go, then shows the results as a table.</p>
       <div class="box">
         <p><b>From TMDB, free:</b> completed, cancelled or ongoing, number of seasons, and the date of the next season or episode. IMDb ratings refresh too if your OMDb key is set.</p>
-        <p><b>From Gemini${Gemini.hasKey() ? '' : ', needs your free key'}:</b> how it ends (satisfying, open, cliffhanger or rushed), renewal news, a verdict and one spoiler-free line. ${Gemini.hasKey() ? 'This takes about 5 seconds a title.' : '<button class="linkbtn" data-x="toSettings">Add a Gemini key in Settings</button>'}</p>
+        <p><b>From Gemini${Gemini.hasKey() ? '' : ', needs your free key'}:</b> how it ends (satisfying, open, cliffhanger or rushed), renewal news, a verdict and one spoiler-free line. ${Gemini.hasKey() ? 'Free with your key; about 5 seconds a title.' : '<button class="linkbtn" data-x="toSettings">Add a Gemini key in Settings</button>'}</p>
       </div>
       <label class="toggle"><input type="checkbox" id="ckOld"${st.onlyOld ? ' checked' : ''}${st.running ? ' disabled' : ''}> Skip titles checked in the last 7 days</label>
       ${Gemini.hasKey() ? `<label class="toggle"><input type="checkbox" id="ckAi"${st.useAi ? ' checked' : ''}${st.running ? ' disabled' : ''}> Also check endings with Gemini</label>` : ''}
