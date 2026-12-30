@@ -2,7 +2,7 @@
 // thumbs and ratings. It learns genres and themes (TMDB keywords).
 import { clamp } from './util.js';
 
-const LIST_WEIGHT = { watched: 1, next: 1.2, watching: 1, later: 0.6, archived: -1.3 };
+const LIST_WEIGHT = { watched: 1, next: 1.2, watching: 1, later: 0.6, archived: 0.3, pass: -1.5 };
 // Starting taste from the brief, worth about five titles until real lists grow.
 const PRIOR = { scifi: 1, mystery: 1, thriller: 0.8, horror: 0.6, action: 0.6, adventure: 0.3, crime: 0.3, fantasy: 0.1, drama: -0.2, reality: -1, soap: -1, talk: -1, kids: -0.8, family: -0.4, romance: -0.5, documentary: -0.4 };
 const THEME_PRIOR = { 'time travel': 1, 'time loop': 1, 'parallel world': 0.8, 'alternate timeline': 0.8, 'alternate reality': 0.8, supernatural: 0.6, survival: 0.6, 'post-apocalyptic future': 0.5, monster: 0.5, creature: 0.5, experiment: 0.5, 'small town': 0.4, portal: 0.6, mystery: 0.3 };
@@ -14,7 +14,7 @@ function weightOf(it) {
   if (w == null) w = it.metime ? 0 : null;
   if (it.vote) w = (w || 0) + (it.vote > 0 ? 1.5 : -1.8);
   if (w == null) return null;
-  if (it.metime && it.list !== 'archived') w += 0.4;
+  if (it.metime && it.list !== 'pass') w += 0.4;
   if (it.list === 'watched' && it.myRating != null && !it.vote) w = it.myRating >= 8 ? 1.6 : it.myRating <= 5 ? -0.6 : w;
   return w;
 }

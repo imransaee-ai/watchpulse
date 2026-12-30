@@ -95,7 +95,7 @@ const view = {
       <div class="box">
         <textarea class="field" id="bulkText" placeholder="## Watched&#10;Dark (2017)&#10;## Watch Later&#10;Signal (2016) — watch later">${esc(st.bulk)}</textarea>
         <div class="row">
-          <select class="field" id="bulkTarget" aria-label="Add to">${[['headings', 'Use headings, else Explore'], ['explore', 'Explore'], ['next', 'Watch Next'], ['later', 'Watch Later'], ['metime', 'Watch Later, tagged Me Time'], ['watched', 'Watched'], ['archived', 'Archived'], ['discussed', 'Discussed before']].map(([v, l]) => `<option value="${v}"${st.bulkTarget === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+          <select class="field" id="bulkTarget" aria-label="Add to">${[['headings', 'Use headings, else Explore'], ['explore', 'Explore'], ['next', 'Watch Next'], ['later', 'Watch Later'], ['metime', 'Watch Later, tagged Me'], ['watched', 'Watched'], ['archived', 'Archive'], ['pass', 'Not for me'], ['discussed', 'Discussed before']].map(([v, l]) => `<option value="${v}"${st.bulkTarget === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
           <select class="field" id="bulkType" aria-label="Type">${[['auto', 'Series or movies'], ['tv', 'Series only'], ['movie', 'Movies only']].map(([v, l]) => `<option value="${v}"${st.bulkType === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
           <button class="btn" data-x="bulkFind"${T.hasKey() ? '' : ' disabled'}>Find matches</button>
         </div>
@@ -183,7 +183,7 @@ function checkImport() {
 }
 
 function imdbIndex() { const m = new Map(); for (const it of live()) if (it.imdb) m.set(it.imdb, it); return m; }
-const RANK = { watched: 6, watching: 5, next: 4, later: 3, archived: 2, explore: 1 };
+const RANK = { watched: 6, watching: 5, next: 4, later: 3, archived: 2, pass: 2, explore: 1 };
 
 async function doImport() {
   const pv = st.impPrev;

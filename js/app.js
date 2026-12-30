@@ -11,7 +11,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.3.5';
+export const VERSION = '1.4.0';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -21,11 +21,12 @@ export const LISTS = {
   later: { label: 'Watch Later', short: 'Later', icon: 'later', c: 'var(--later)' },
   watched: { label: 'Watched', short: 'Watched', icon: 'watched', c: 'var(--watched)' },
   upcoming: { label: 'Upcoming', icon: 'upcoming' },
-  archived: { label: 'Archived', short: 'Archive', icon: 'archived', c: 'var(--archived)' },
+  archived: { label: 'Archive', short: 'Archive', icon: 'archived', c: 'var(--archived)' },
+  pass: { label: 'Not for me', short: 'Pass', icon: 'pass', c: 'var(--pass)' },
 };
 export const PILLS = SAVED_LISTS;
-const TAB_ORDER = ['explore', 'next', 'watching', 'later', 'upcoming', 'metime', 'watched', 'archived'];
-const RANK = { watched: 6, watching: 5, next: 4, later: 3, archived: 2, explore: 1 };
+const TAB_ORDER = ['explore', 'next', 'watching', 'later', 'upcoming', 'watched', 'archived', 'pass'];
+const RANK = { watched: 6, watching: 5, next: 4, later: 3, archived: 2, pass: 2, explore: 1 };
 
 export const ICONS = {
   next: '<path d="M6 4l10 8-10 8z"/><path d="M19 5v14"/>',
@@ -37,6 +38,7 @@ export const ICONS = {
   up: '<path d="M7 10v11H3V10zM7 10l4-8a3 3 0 013 3v4h6a2 2 0 012 2l-2 8a2 2 0 01-2 2H7"/>',
   dn: '<path d="M17 14V3h4v11zM17 14l-4 8a3 3 0 01-3-3v-4H4a2 2 0 01-2-2l2-8a2 2 0 012-2h11"/>',
   watched: '<path d="M20 6L9 17l-5-5"/>',
+  pass: '<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>',
   archived: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8M10 12h4"/>',
   explore: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
   upcoming: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
@@ -49,7 +51,7 @@ export const ICONS = {
 export const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
 export let S = null;
-export const ui = { mode: 'tv', tab: 'explore', q: '', sort: 'recent', hindi: false, iptv: false, hideCanceled: false, safe: false, origin: '', genre: '', mt: '', theme: 'foryou', show: 60, openDesc: new Set() };
+export const ui = { mode: 'tv', tab: 'explore', q: '', sort: 'recent', hindi: false, iptv: false, me: false, hideCanceled: false, safe: false, origin: '', genre: '', mt: '', theme: 'foryou', show: 60, openDesc: new Set() };
 export const temp = new Map();
 let profile = {};
 export let iptvMatch = () => false;
@@ -72,6 +74,9 @@ export function touch(it) { it.updatedAt = now(); S.items[it.key] = it; temp.del
 
 // ---------- items ----------
 export function live(type) { return Object.values(S.items).filter((i) => !i.deleted && (!type || i.type === type)); }
+// The Me switch splits your lists: on shows only titles tagged Me, off
+// shows the rest. Explore and search always show everything.
+export function inScope(it) { return it.list === 'explore' || !it.list ? true : ui.me ? !!it.metime : !it.metime; }
 export function getItem(key) { const it = S.items[key]; return it && !it.deleted ? it : temp.get(key) || null; }
 
 export function fromTmdb(r, type) {
@@ -95,7 +100,7 @@ export function setList(key, list, { quiet = false } = {}) {
   if (!it.addedAt) it.addedAt = now();
   touch(it);
   render();
-  if (!quiet) toast(`Moved to ${LISTS[list].label}`, prev && prev !== 'explore' ? () => { it.list = prev; touch(it); render(); } : prev === 'explore' ? () => { it.list = 'explore'; touch(it); render(); } : null);
+  if (!quiet) toast(list === 'pass' ? 'Marked Not for me. It won\'t come back in Explore.' : `Moved to ${LISTS[list].label}`, prev && prev !== 'explore' ? () => { it.list = prev; touch(it); render(); } : prev === 'explore' ? () => { it.list = 'explore'; touch(it); render(); } : null);
 }
 
 export function removeItem(key) {
@@ -205,7 +210,7 @@ export function badgesHtml(it, opts = {}) {
   if (it.audio === 'hindi') b.push('<span class="b hindi">Hindi audio</span>');
   else if (it.audio === 'hindisubs') b.push('<span class="b dim">Hindi subtitles</span>');
   if (iptvMatch(it)) b.push('<span class="b iptv">On IPTV</span>');
-  if (it.metime && ui.tab !== 'metime') b.push('<span class="b mt">Me Time</span>');
+  if (it.metime && !ui.me) b.push('<span class="b mt">Me</span>');
   if (it.myRating != null) b.push(`<span class="b dim">You ${it.myRating}/10</span>`);
   if (it.discussed) b.push('<span class="b dim">Discussed before</span>');
   return b.length ? `<div class="badges">${b.join('')}</div>` : '';
@@ -245,7 +250,7 @@ export function serviceLink(name, it) {
 // buttons work wherever they are drawn (cards, details, search).
 export function pillsHtml(it, cls = 'pills') {
   const active = it.list === 'explore' ? it.staged : it.list;
-  return `<div class="${cls}" data-key="${esc(it.key)}">${PILLS.map((l) => `<button class="pill" style="--c:${LISTS[l].c}" data-act="pill" data-list="${l}" aria-pressed="${active === l}">${icon(LISTS[l].icon)}<span>${esc(LISTS[l].short)}</span></button>`).join('')}<button class="pill tag" style="--c:var(--metime)" data-act="metime" aria-pressed="${!!it.metime}">${icon('metime')}<span>Me Time</span></button></div>`;
+  return `<div class="${cls}" data-key="${esc(it.key)}">${PILLS.map((l) => `<button class="pill" style="--c:${LISTS[l].c}" data-act="pill" data-list="${l}" aria-pressed="${active === l}">${icon(LISTS[l].icon)}<span>${esc(LISTS[l].short)}</span></button>`).join('')}<button class="pill tag" style="--c:var(--metime)" data-act="metime" aria-pressed="${!!it.metime}">${icon('metime')}<span>Me</span></button></div>`;
 }
 
 // Seasons as TMDB lists them, unless you set the real count by hand.
@@ -352,7 +357,7 @@ export function toggleMeTime(key) {
   it.metime = !it.metime || undefined;
   if (!it.list) { it.list = 'later'; it.addedAt = now(); it.listAt = now(); }
   touch(it);
-  toast(it.metime ? 'Added to Me Time' : 'Removed from Me Time');
+  toast(it.metime ? 'Added to your Me list' : 'Removed from your Me list');
 }
 
 // Seasons: tapping an unticked season ticks it and every season before it;
@@ -374,7 +379,7 @@ export function tapSeason(key, n) {
   const want = !done ? null : done >= total && finished ? 'watched' : 'watching';
   if (want && it.list === 'explore') { it.staged = want; touch(it); return 'staged'; }
   if (want && !it.list) { it.list = want; it.addedAt = now(); it.listAt = now(); touch(it); toast(`Added to ${LISTS[want].label}`); return 'moved'; }
-  if (want && it.list !== want && it.list !== 'archived' && !(want === 'watching' && it.list === 'watched')) {
+  if (want && it.list !== want && it.list !== 'pass' && !(want === 'watching' && it.list === 'watched')) {
     const prev = it.list;
     it.list = want; it.listAt = now(); touch(it);
     toast(`Moved to ${LISTS[want].label}`, () => { it.list = prev; touch(it); render(); });
@@ -408,7 +413,10 @@ async function enrichSaved() {
 // ---------- shell ----------
 function renderTabs() {
   const counts = {};
-  for (const it of live(ui.mode)) { counts[it.list] = (counts[it.list] || 0) + 1; if (it.metime && it.list !== 'archived') counts.metime = (counts.metime || 0) + 1; }
+  for (const it of live(ui.mode)) if (inScope(it)) counts[it.list] = (counts[it.list] || 0) + 1;
+  const me = document.querySelector('[data-act="me"]');
+  if (me) me.setAttribute('aria-pressed', String(ui.me));
+  document.body.classList.toggle('me-on', ui.me);
   $('#tabs').innerHTML = TAB_ORDER.map((t) => `<button role="tab" data-tab="${t}" aria-selected="${ui.tab === t}">${esc(LISTS[t].label)}${counts[t] && t !== 'explore' ? ` <span class="n">${counts[t]}</span>` : ''}</button>`).join('');
   document.querySelectorAll('.mode button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === ui.mode)));
 }
@@ -416,7 +424,7 @@ function renderTabs() {
 export function render() {
   if (!S) return;
   renderTabs();
-  lsSet('wp.ui', JSON.stringify({ mode: ui.mode, tab: ui.tab, sort: ui.sort, theme: ui.theme }));
+  lsSet('wp.ui', JSON.stringify({ mode: ui.mode, tab: ui.tab, sort: ui.sort, theme: ui.theme, me: ui.me }));
   if (ui.tab === 'explore') renderExplore();
   else if (ui.tab === 'upcoming') renderUpcoming();
   else renderList();
@@ -434,7 +442,7 @@ function filtered(items) {
     && (!ui.origin || originKey(it) === ui.origin)
     && (!ui.safe || safeToStart(it))
     && (!ui.genre || genreLabels(it).includes(ui.genre))
-    && (ui.tab !== 'metime' || !ui.mt || it.list === ui.mt));
+    );
 }
 
 function sortItems(items, how) {
@@ -458,7 +466,7 @@ function chipRows(base) {
   }
   const top = (m) => [...m].sort((x, y) => y[1] - x[1]);
   const quick = [['fSafe', 'Safe to start', ui.safe], ['fHindi', 'Hindi audio', ui.hindi], ['fIptv', 'On my IPTV', ui.iptv], ['fCanceled', 'Hide canceled', ui.hideCanceled]];
-  const mt = ui.tab === 'metime' ? `<div class="chips scroll">${[['', 'All'], ['next', 'Watch Next'], ['watching', 'Watching'], ['later', 'Watch Later'], ['watched', 'Watched'], ['explore', 'Not sorted']].map(([v, l]) => `<button class="chip" data-act="mt" data-v="${v}" aria-pressed="${ui.mt === v}">${l}</button>`).join('')}</div>` : '';
+  const mt = false ? `<div class="chips scroll">${[['', 'All'], ['next', 'Watch Next'], ['watching', 'Watching'], ['later', 'Watch Later'], ['watched', 'Watched'], ['explore', 'Not sorted']].map(([v, l]) => `<button class="chip" data-act="mt" data-v="${v}" aria-pressed="${ui.mt === v}">${l}</button>`).join('')}</div>` : '';
   return `${mt}<div class="chips scroll">${quick.map(([a, l, on]) => `<button class="chip" data-act="${a}" aria-pressed="${on}">${l}</button>`).join('')}</div>
     ${genres.size || langs.size ? `<div class="chips scroll">${top(langs).map(([c, n]) => `<button class="chip" data-act="fOrigin" data-v="${esc(c)}" aria-pressed="${ui.origin === c}">${esc(originName(c, ui.mode))} <small>${n}</small></button>`).join('')}${top(genres).map(([g, n]) => `<button class="chip" data-act="fGenre" data-v="${esc(g)}" aria-pressed="${ui.genre === g}">${esc(g)} <small>${n}</small></button>`).join('')}</div>` : ''}`;
 }
@@ -475,7 +483,7 @@ function toolbarHtml(base) {
 
 function listBase() {
   const all = live(ui.mode);
-  return ui.tab === 'metime' ? all.filter((i) => i.metime && i.list !== 'archived') : all.filter((i) => i.list === ui.tab);
+  return all.filter((i) => i.list === ui.tab && inScope(i));
 }
 
 function renderList() {
@@ -483,7 +491,7 @@ function renderList() {
   const items = sortItems(filtered(base), ui.sort);
   const L = LISTS[ui.tab];
   const what = ui.mode === 'tv' ? 'series' : 'movies';
-  const tip = ui.tab === 'metime' ? 'Tap Me Time on any card to tag it. Tagged titles keep their status and all show here.' : ui.tab === 'watched' || ui.tab === 'later' ? 'Import your IMDb lists, or file titles from Explore with the buttons on each card.' : 'File titles here from Explore or search with the buttons on each card.';
+  const tip = ui.me ? 'Your Me list is on. Tap Me on any card to add a title to it, or turn Me off at the top to see everything else.' : ui.tab === 'pass' ? 'Titles you mark Not for me stay here and never come back in Explore.' : ui.tab === 'watched' || ui.tab === 'later' ? 'Import your IMDb lists, or file titles from Explore with the buttons on each card.' : 'File titles here from Explore or search with the buttons on each card.';
   const empty = `<div class="empty"><h3>No ${what} in ${esc(L.label)} yet</h3><p>${tip}</p><div class="row"><button class="btn primary" data-act="tab" data-tab="explore">Go to Explore</button><button class="btn" data-act="settings" data-sec="import">Import lists</button></div></div>`;
   const filteredOn = ui.q || ui.hindi || ui.iptv || ui.hideCanceled || ui.safe || ui.origin || ui.genre || ui.mt;
   main().innerHTML = (base.length ? toolbarHtml(base) : '') + (items.length
@@ -633,7 +641,7 @@ async function loadUpcoming(mode) {
   const inRange = (s) => { const d = parseDay(s); return d && d >= today && d <= until; };
   const entries = [];
   try {
-    const tracked = live(mode).filter((i) => (['next', 'watching', 'later', 'watched'].includes(i.list) || i.metime) && i.tmdb);
+    const tracked = live(mode).filter((i) => ['next', 'watching', 'later', 'watched', 'archived'].includes(i.list) && inScope(i) && i.tmdb);
     await Promise.all(tracked.map(async (it) => {
       if (mode === 'tv' && (it.status === 'Ended' || it.status === 'Canceled')) return;
       if (mode === 'movie' && it.status === 'Released') return;
@@ -775,7 +783,8 @@ function onClick(e) {
     } else setList(key, l);
   }
   else if (act === 'google') { e.preventDefault(); googleIt(key); }
-  else if (act === 'metime') { toggleMeTime(key); if (!t.closest('.sheet')) { if (ui.tab === 'metime') render(); else { renderTabs(); redrawCard(key); } } }
+  else if (act === 'metime') { toggleMeTime(key); if (!t.closest('.sheet')) { if (ui.tab !== 'explore' && ui.tab !== 'upcoming') render(); else { renderTabs(); redrawCard(key); } } }
+  else if (act === 'me') { ui.me = !ui.me; ui.show = 60; for (const k in upCache) delete upCache[k]; render(); window.scrollTo(0, 0); toast(ui.me ? 'Showing your Me list' : 'Showing everything else'); }
   else if (act === 'season') { const r = tapSeason(key, Number(t.dataset.n)); if (r === 'staged') { redrawCard(key); updateSweep(); } else if (r === 'moved' && !t.closest('.sheet') && ui.tab !== 'explore' && ui.tab !== 'metime' && ui.tab !== 'upcoming') render(); else { renderTabs(); redrawCard(key); } }
   else if (act === 'desc') { ui.openDesc.has(key) ? ui.openDesc.delete(key) : ui.openDesc.add(key); redrawCard(key); }
   else if (act === 'fCanceled') { ui.hideCanceled = !ui.hideCanceled; render(); }
@@ -867,7 +876,7 @@ export async function ensureServices(force = false) {
 // ---------- start ----------
 async function boot() {
   S = await loadState();
-  try { const u = JSON.parse(lsGet('wp.ui', '{}')) || {}; Object.assign(ui, { mode: u.mode === 'movie' ? 'movie' : 'tv', tab: LISTS[u.tab] ? u.tab : 'explore', sort: u.sort || 'recent', theme: u.theme || 'foryou' }); } catch { /* defaults */ }
+  try { const u = JSON.parse(lsGet('wp.ui', '{}')) || {}; Object.assign(ui, { mode: u.mode === 'movie' ? 'movie' : 'tv', tab: TAB_ORDER.includes(u.tab) ? u.tab : u.tab === 'metime' ? 'next' : 'explore', sort: u.sort || 'recent', theme: u.theme || 'foryou', me: !!u.me || u.tab === 'metime' }); } catch { /* defaults */ }
   T.setKey(lsGet('wp.tmdbKey', ''));
   Omdb.setKey(lsGet('wp.omdbKey', ''));
   await loadIptv();

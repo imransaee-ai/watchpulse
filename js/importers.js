@@ -72,7 +72,7 @@ export function parseImdbCSV(text) {
 
 const SECTION_NAMES = {
   'watched': 'watched', 'seen': 'watched', 'watch later': 'later', 'later': 'later', 'watchlist': 'later', 'watch next': 'next', 'next': 'next',
-  'watching': 'watching', 'me time': 'metime', 'metime': 'metime', 'archived': 'archived', 'archive': 'archived', 'discarded': 'archived', 'discussed': 'discussed',
+  'watching': 'watching', 'me time': 'metime', 'metime': 'metime', 'archived': 'archived', 'archive': 'archived', 'not for me': 'pass', 'pass': 'pass', 'skip': 'pass', 'discarded': 'archived', 'discussed': 'discussed',
   'explore': 'explore', 'previously discussed': 'discussed',
 };
 

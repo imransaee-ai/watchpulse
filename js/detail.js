@@ -180,7 +180,7 @@ function nudge(it) {
   const seen = Object.values(it.seen || {}).filter(Boolean).length;
   const all = getSeasons(it).length && seen >= getSeasons(it).length;
   if (all && it.list !== 'watched' && (it.status === 'Ended' || it.status === 'Canceled')) toast('All seasons watched', () => setList(it.key, 'watched'), 'Move to Watched');
-  else if (seen && !['watching', 'watched', 'archived'].includes(it.list)) toast('Started watching?', () => setList(it.key, 'watching'), 'Move to Watching');
+  else if (seen && !['watching', 'watched', 'pass'].includes(it.list)) toast('Started watching?', () => setList(it.key, 'watching'), 'Move to Watching');
 }
 
 // ---------- main cast ----------

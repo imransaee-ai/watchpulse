@@ -5,7 +5,7 @@
 import { now, localDate } from './util.js';
 
 export const SCHEMA = 3;
-export const SAVED_LISTS = ['next', 'watching', 'later', 'watched', 'archived'];
+export const SAVED_LISTS = ['next', 'later', 'archived', 'pass', 'watching', 'watched'];
 
 // Fields that travel between devices. Everything else (overviews, seasons,
 // providers) is refetched from TMDB when needed.
