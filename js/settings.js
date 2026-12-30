@@ -65,6 +65,8 @@ const view = {
       <label class="lbl" for="geminiModel">Model (leave empty unless a check says the model was not found)</label>
       <input class="field" id="geminiModel" value="${esc(lsGet('wp.geminiModel', '') || '')}" placeholder="${Gemini.DEFAULT_MODEL}" autocomplete="off">
       ${msg(st.geminiMsg)}
+      ${lsGet('wp.geminiKey') ? `<div class="row"><button class="btn" data-x="geminiDiag"${st.diagRunning ? ' disabled' : ''}>${st.diagRunning ? 'Testing…' : 'Test Gemini step by step'}</button></div>` : ''}
+      ${st.diag?.length ? `<div class="box diag">${st.diag.map((l) => `<p class="${l.startsWith('Failed') ? 'err' : ''}">${esc(l)}</p>`).join('')}</div>` : ''}
 
       <h2 id="set-explore">Services and Explore</h2>
       <label class="lbl" for="region">Country for streaming availability</label>
@@ -439,6 +441,10 @@ async function act(a, x) {
     try { await Gemini.test(v); lsSet('wp.geminiKey', v); Gemini.setKey(v); st.geminiMsg = 'Key works. Use Check all on any list.'; }
     catch (e) { st.geminiMsg = '!' + (e.message === 'model' ? 'The model was not found. Clear the model box and try again.' : e.message || 'Gemini could not be reached.'); }
     redraw();
+  } else if (a === 'geminiDiag') {
+    st.diag = []; st.diagRunning = true; redraw();
+    try { await Gemini.diagnose((l) => { st.diag.push(l); redraw(); }); } catch (e) { st.diag.push('Failed: ' + (e.message || e)); }
+    st.diagRunning = false; redraw();
   } else if (a === 'geminiRemove') { lsSet('wp.geminiKey', null); Gemini.setKey(''); st.geminiMsg = 'Gemini key removed from this device.'; redraw(); }
   else if (a === 'omdbRemove') { lsSet('wp.omdbKey', null); Omdb.setKey(''); st.omdbMsg = 'OMDb key removed from this device.'; redraw(); }
   else if (a === 'snap') { if (st.confirm === x.dataset.k) goBack(x.dataset.k); else { st.confirm = x.dataset.k; redraw(); } }

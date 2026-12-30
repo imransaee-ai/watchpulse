@@ -256,3 +256,6 @@ body.me-on .tabs button[aria-selected=true]{border-color:var(--metime)}
 .fails li{margin:3px 0}
 
 .chips.wrap{flex-wrap:wrap;overflow:visible}
+
+.box.diag p{margin:4px 0;font-size:13.5px;word-break:break-word}
+.box.diag p.err{color:var(--pass)}

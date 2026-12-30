@@ -21,11 +21,21 @@ function prompt(it) {
 For an ongoing series, judge the ending of its latest season. Use "cliffhanger" only when a season or the series ends on a major unresolved hook. Keep confirmed news apart from rumours.`;
 }
 
-async function call(model, body) {
+async function call(model, body, k = key) {
   let res;
+  const t0 = Date.now();
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), 90000) : 0;
   try {
-    res = await fetch(`${API}${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  } catch { throw new GeminiError('Gemini could not be reached.', 'net'); }
+    res = await fetch(`${API}${encodeURIComponent(model)}:generateContent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': k }, body: JSON.stringify(body), signal: ctl?.signal });
+  } catch (e) {
+    // Keep the browser's own words, so the cause can be told apart:
+    // offline, blocked by the network or an ad blocker, or too slow.
+    const secs = Math.round((Date.now() - t0) / 1000);
+    const raw = e?.name === 'AbortError' ? 'no answer after 90 seconds' : `${e?.name || 'Error'}: ${e?.message || e}`;
+    const off = typeof navigator !== 'undefined' && navigator.onLine === false ? ', phone offline' : '';
+    throw new GeminiError(`Gemini could not be reached (${raw}, after ${secs}s${off}).`, 'net');
+  } finally { clearTimeout(timer); }
   let j = null;
   try { j = await res.json(); } catch { j = null; }
   if (res.ok) return j;
@@ -58,7 +68,7 @@ export async function check(it) {
   if (!key) return null;
   let model = lsGet('wp.geminiModel') || DEFAULT_MODEL;
   const base = { contents: [{ parts: [{ text: prompt(it) }] }], generationConfig: { temperature: 0.2 } };
-  let j, r = null, tool = true, limitWait = false, lite = false;
+  let j, r = null, tool = true, limitWait = false, lite = false, netRetry = false;
   for (let attempt = 0; attempt < 6 && !r; attempt++) {
     try {
       // With Google Search grounding first; without it if the key's plan refuses it
@@ -73,6 +83,7 @@ export async function check(it) {
       if (e.code === 'limit' && !lite && !lsGet('wp.geminiModel')) { lite = true; model = LITE_MODEL; continue; }
       if (e.code === 'limit' && !limitWait) { limitWait = true; await sleep(20000); continue; }
       if (e.code === 'bad' && tool) { tool = false; continue; }
+      if (e.code === 'net' && !netRetry) { netRetry = true; tool = false; await sleep(3000); continue; }
       if (e.code === 'model' && model === DEFAULT_MODEL) { model = FALLBACK_MODEL; continue; }
       if (e.code === 'model') throw new GeminiError(`The Gemini model "${model}" was not found. Clear the model box in Settings.`, 'key');
       throw e;
@@ -91,8 +102,18 @@ export async function check(it) {
 }
 
 export async function test(k) {
-  const prev = key; key = k;
-  try { await call(lsGet('wp.geminiModel') || DEFAULT_MODEL, { contents: [{ parts: [{ text: 'Reply with OK.' }] }] }); }
-  finally { key = prev; }
+  await call(lsGet('wp.geminiModel') || DEFAULT_MODEL, { contents: [{ parts: [{ text: 'Reply with OK.' }] }] }, k);
   return true;
+}
+
+// Step-by-step test for Settings: a plain question, then one with web search,
+// then a real title. Returns lines to show as they are.
+export async function diagnose(onLine) {
+  const model = lsGet('wp.geminiModel') || DEFAULT_MODEL;
+  const step = async (label, fn) => { const t0 = Date.now(); try { const r = await fn(); onLine(`OK: ${label} (${((Date.now() - t0) / 1000).toFixed(1)}s)${r ? ' · ' + r : ''}`); return true; } catch (e) { onLine(`Failed: ${label}. ${e.message}`); return false; } };
+  onLine(`Model: ${model}`);
+  const a = await step('plain question', async () => { const j = await call(model, { contents: [{ parts: [{ text: 'Reply with OK.' }] }] }); return answerText(j).trim().slice(0, 30); });
+  const b = await step('question with Google search', async () => { const j = await call(model, { contents: [{ parts: [{ text: 'Is the TV series Dark (2017) finished? One short sentence.' }] }], tools: [{ google_search: {} }] }); return answerText(j).trim().slice(0, 60); });
+  await step('full check of Dark (2017)', async () => { const r = await check({ title: 'Dark', year: 2017, type: 'tv' }); return `ending ${r.ending || 'unknown'}, verdict ${r.verdict || 'none'}`; });
+  return a && b;
 }

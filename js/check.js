@@ -52,6 +52,7 @@ async function run() {
   if (st.useAi && Gemini.hasKey() && !st.stop) {
     Object.assign(st, { done: 0, phase: 'Checking endings with Gemini' });
     redrawIfOpen('check');
+    let netFails = 0;
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (st.stop) { res.aiSkip += items.length - i; break; }
@@ -59,11 +60,12 @@ async function run() {
         const r = await Gemini.check(it);
         it.ai = r;
         if (r.ending && (!it.ending || it.endingSrc === 'ai')) { it.ending = r.ending; it.endingSrc = 'ai'; }
-        it.updatedAt = now(); res.aiOk++;
+        it.updatedAt = now(); res.aiOk++; netFails = 0;
         changed(true);
       } catch (e) {
         res.aiFail++; res.fails.push([it.title, 'Gemini: ' + (e.message || 'failed')]);
-        if (e.code === 'key' || e.code === 'limit' || e.code === 'net') { res.aiStop = e.message; res.aiSkip += items.length - i - 1; break; }
+        netFails = e.code === 'net' ? netFails + 1 : 0;
+        if (e.code === 'key' || e.code === 'limit' || netFails >= 2) { res.aiStop = e.message; res.aiSkip += items.length - i - 1; break; }
       }
       st.done++;
       redrawIfOpen('check');
