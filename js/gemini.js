@@ -70,10 +70,15 @@ async function call(model, body, k = key) {
 }
 
 function answerText(j) { return (j?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join(''); }
+// Reads the answer even when it comes inside ```json fences, has a stray
+// quote, or was cut off: whole JSON first, then field by field.
 function parse(j) {
-  const m = answerText(j).match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try { return JSON.parse(m[0]); } catch { return null; }
+  const t = answerText(j).replace(/```(?:json)?/gi, '').trim();
+  const m = t.match(/\{[\s\S]*\}/);
+  if (m) { try { return JSON.parse(m[0]); } catch { /* fall through */ } }
+  const f = (k) => { const x = t.match(new RegExp(`"${k}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`)); return x ? x[1].replace(/\\"/g, '"') : ''; };
+  const r = { status: f('status'), ending: f('ending'), next_season: f('next_season'), verdict: f('verdict'), note: f('note') };
+  return r.status || r.ending || r.verdict ? r : null;
 }
 function why(j) {
   const t = answerText(j).replace(/\s+/g, ' ').trim();
@@ -90,15 +95,16 @@ export async function check(it) {
   const search = useSearch();
   return withModels(async (model) => {
     const base = { contents: [{ parts: [{ text: prompt(it, search) }] }], generationConfig: { temperature: 0.2 } };
-    let j, r = null, tool = search, limitWait = false, netRetry = false;
-    for (let attempt = 0; attempt < 5 && !r; attempt++) {
+    const plain = { ...base, generationConfig: { ...base.generationConfig, responseMimeType: 'application/json' } }; // JSON mode, allowed only without search
+    let j, r = null, tool = search, limitWait = false, netTries = 0;
+    for (let attempt = 0; attempt < 6 && !r; attempt++) {
       try {
-        j = await call(model, tool ? { ...base, tools: [{ google_search: {} }] } : base);
+        j = await call(model, tool ? { ...base, tools: [{ google_search: {} }] } : plain);
         r = parse(j);
         if (!r) { if (!tool) break; tool = false; }
       } catch (e) {
         if ((e.code === 'limit' || e.code === 'bad') && tool) { tool = false; continue; } // search refused: ask without it
-        if (e.code === 'net' && !netRetry) { netRetry = true; await sleep(3000); continue; }
+        if (e.code === 'net' && netTries < 2) { netTries++; await sleep(netTries === 1 ? 20000 : 40000); continue; }
         if (e.code === 'limit' && attempt > 0 && !limitWait) { limitWait = true; await sleep(20000); continue; }
         throw e;
       }

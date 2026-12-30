@@ -20,8 +20,12 @@ export function openCheck() {
   openSheet(view);
 }
 
+// With "skip recent" on, a title is skipped only when both checks are fresh,
+// so a re-run picks up titles Gemini failed on or never reached.
+const fresh = (t) => t && now() - t <= WEEK;
+const needsAi = (i) => st.useAi && Gemini.hasKey() && !fresh(i.ai?.at);
 function targets() {
-  return live(st.mode).filter((i) => i.list === st.list && inScope(i) && (i.tmdb || i.imdb)).filter((i) => !st.onlyOld || !i.checkedAt || now() - i.checkedAt > WEEK);
+  return live(st.mode).filter((i) => i.list === st.list && inScope(i) && (i.tmdb || i.imdb)).filter((i) => !st.onlyOld || !fresh(i.checkedAt) || needsAi(i));
 }
 
 const sig = (it) => JSON.stringify([it.status, it.nextEp, it.seasonsN, (it.seasons || []).length, it.ending, it.ai?.verdict, it.ai?.next, it.imdbRating]);
@@ -65,11 +69,11 @@ async function run() {
       } catch (e) {
         res.aiFail++; res.fails.push([it.title, 'Gemini: ' + (e.message || 'failed')]);
         netFails = e.code === 'net' ? netFails + 1 : 0;
-        if (e.code === 'key' || e.code === 'limit' || netFails >= 2) { res.aiStop = e.message; res.aiSkip += items.length - i - 1; break; }
+        if (e.code === 'key' || e.code === 'limit' || netFails >= 3) { res.aiStop = e.message; res.aiSkip += items.length - i - 1; break; }
       }
       st.done++;
       redrawIfOpen('check');
-      if (i < items.length - 1) await sleep(4500); // stays inside the free plan's per-minute limit
+      if (i < items.length - 1) await sleep(7000); // about 8 a minute, inside the free per-minute limit
     }
     await saveState(S);
   } else if (st.useAi && Gemini.hasKey()) res.aiSkip = items.length;
@@ -113,9 +117,9 @@ const view = {
       <p>Refreshes every ${st.mode === 'tv' ? 'series' : 'movie'} in ${esc(LISTS[st.list]?.label || '')}${ui.me ? ' (your Me list)' : ''} in one go, then shows the results as a table.</p>
       <div class="box">
         <p><b>From TMDB, free:</b> completed, cancelled or ongoing, number of seasons, and the date of the next season or episode. IMDb ratings refresh too if your OMDb key is set.</p>
-        <p><b>From Gemini${Gemini.hasKey() ? '' : ', needs your free key'}:</b> how it ends (satisfying, open, cliffhanger or rushed), renewal news, a verdict and one spoiler-free line. ${Gemini.hasKey() ? 'Free with your key; about 5 seconds a title.' : '<button class="linkbtn" data-x="toSettings">Add a Gemini key in Settings</button>'}</p>
+        <p><b>From Gemini${Gemini.hasKey() ? '' : ', needs your free key'}:</b> how it ends (satisfying, open, cliffhanger or rushed), renewal news, a verdict and one spoiler-free line. ${Gemini.hasKey() ? 'Free with your key; about 7 seconds a title.' : '<button class="linkbtn" data-x="toSettings">Add a Gemini key in Settings</button>'}</p>
       </div>
-      <label class="toggle"><input type="checkbox" id="ckOld"${st.onlyOld ? ' checked' : ''}${st.running ? ' disabled' : ''}> Skip titles checked in the last 7 days</label>
+      <label class="toggle"><input type="checkbox" id="ckOld"${st.onlyOld ? ' checked' : ''}${st.running ? ' disabled' : ''}> Skip titles already checked in the last 7 days (titles Gemini missed are still checked)</label>
       ${Gemini.hasKey() ? `<label class="toggle"><input type="checkbox" id="ckAi"${st.useAi ? ' checked' : ''}${st.running ? ' disabled' : ''}> Also check endings with Gemini</label>` : ''}
       <div class="row">${st.running ? '<button class="btn" data-x="ckStop">Stop</button>' : `<button class="btn primary" data-x="ckGo"${n ? '' : ' disabled'}>Check ${n} of ${all} ${n === 1 ? 'title' : 'titles'}</button>`}</div>
       ${st.running ? `<div class="progress"><i style="width:${pct}%"></i></div><p class="hint">${esc(st.phase)}: ${st.done} of ${st.total}. You can close this and keep browsing.</p>` : ''}
@@ -132,6 +136,6 @@ const view = {
   },
   onChange(e) {
     if (e.target.id === 'ckOld') { st.onlyOld = e.target.checked; redrawIfOpen('check'); }
-    else if (e.target.id === 'ckAi') st.useAi = e.target.checked;
+    else if (e.target.id === 'ckAi') { st.useAi = e.target.checked; redrawIfOpen('check'); }
   },
 };
