@@ -11,7 +11,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.3.4';
+export const VERSION = '1.3.5';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -215,11 +215,30 @@ export const langName = (c) => LANG[c] || String(c).toUpperCase();
 
 function provHtml(it) {
   const p = it.prov;
-  if (it.myProv?.length) return `<span class="myprov">${icon('play')}${esc(it.myProv.join(', '))}</span>`;
+  if (it.myProv?.length) return `<span class="myprov">${icon('play')}${it.myProv.map((n) => (n === 'IPTV' ? esc(n) : `<a href="${esc(serviceLink(n, it))}" target="_blank" rel="noopener">${esc(n)}</a>`)).join(', ')}</span>`;
   if (!p || !p.flat || !p.flat.length) return '';
   const mine = new Set(S.prefs.services);
   const list = [...p.flat].sort((a, b) => (mine.has(b.id) - mine.has(a.id))).slice(0, 4);
-  return `<div class="prov">${list.map((x) => `<img src="${esc(T.poster(x.logo, 'w92'))}" alt="${esc(x.name)}" title="${esc(x.name)}" loading="lazy">`).join('')}</div>`;
+  return `<div class="prov">${list.map((x) => `<a href="${esc(serviceLink(x.name, it))}" target="_blank" rel="noopener" title="Open ${esc(x.name)}"><img src="${esc(T.poster(x.logo, 'w92'))}" alt="${esc(x.name)}" loading="lazy"></a>`).join('')}</div>`;
+}
+
+// Tapping a service logo opens that service's search for the title. On a
+// phone, Android hands the link to the service's app when the app accepts
+// such links; otherwise it opens in the browser. Services without a known
+// search address open the title's streaming page on TMDB instead.
+const SERVICE_SEARCH = [
+  [/netflix/i, (q) => `https://www.netflix.com/search?q=${q}`],
+  [/amazon|prime video/i, (q) => `https://www.primevideo.com/search?phrase=${q}`],
+  [/disney/i, (q) => `https://www.disneyplus.com/search?q=${q}`],
+  [/apple tv/i, (q) => `https://tv.apple.com/search?term=${q}`],
+  [/crunchyroll/i, (q) => `https://www.crunchyroll.com/search?q=${q}`],
+  [/youtube/i, (q) => `https://www.youtube.com/results?search_query=${q}`],
+];
+export function serviceLink(name, it) {
+  const q = encodeURIComponent(it.title || '');
+  for (const [re, f] of SERVICE_SEARCH) if (re.test(name)) return f(q);
+  if (it.prov?.link) return it.prov.link;
+  return `https://www.google.com/search?q=${encodeURIComponent(`watch ${it.title} on ${name}`)}`;
 }
 
 // Status buttons plus the Me Time tag. The key sits on the container so the
@@ -293,8 +312,8 @@ const TASTE = 'mystery, sci-fi, supernatural, time travel, parallel worlds, cons
 export function reviewPrompt(it) {
   const name = `${it.title}${it.year ? ` (${it.year} ${it.type === 'tv' ? 'series' : 'movie'})` : it.type === 'tv' ? ' (series)' : ' (movie)'}`;
   return it.type === 'tv'
-    ? `Spoiler-free review of ${name}, all seasons: ending type (satisfying, open, cliffhanger or cancelled), are the main mysteries resolved, renewal status (confirmed vs rumour), each season's year and gaps, lead cast changes, quality by season, pacing and payoff, fit for a fan of ${TASTE}. Flag if dated. Verdict: Watch, Continue, Wait for next season or Avoid.`
-    : `Spoiler-free review of ${name}: ending (satisfying or open), sequel status (confirmed vs rumour), release year and whether it feels dated, production quality, pacing and payoff, fit for a fan of ${TASTE}. Verdict: Watch or Avoid.`;
+    ? `Spoiler-free review of ${name}. Start with what it is: a few paragraphs on the premise, the scale of the world building, the central conflict and roughly what each season covers, with no major twists. Then, across all seasons: ending type (satisfying, open, cliffhanger or cancelled), are the main mysteries resolved, renewal status (confirmed vs rumour), each season's year and gaps, lead cast changes, quality by season, pacing and payoff, fit for a fan of ${TASTE}. Flag if dated. Verdict: Watch, Continue, Wait for next season or Avoid. End with a link to the official trailer.`
+    : `Spoiler-free review of ${name}. Start with what it is: a few paragraphs on the premise, the scale of the world and the central conflict, with no major twists. Then: ending (satisfying or open), sequel status (confirmed vs rumour), release year and whether it feels dated, production quality, pacing and payoff, fit for a fan of ${TASTE}. Verdict: Watch or Avoid. End with a link to the official trailer.`;
 }
 export const endingLink = (it) => `https://www.google.com/search?udm=50&q=${encodeURIComponent(reviewPrompt(it))}`;
 const AI_MODE = 'https://www.google.com/search?udm=50';

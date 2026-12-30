@@ -1,6 +1,6 @@
 // Title details: where to watch, story, seasons, tags, links, similar titles.
 import * as T from './tmdb.js';
-import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, getSeasons, provNames, fromTmdb, cardHtml, observeCards } from './app.js';
+import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, getSeasons, provNames, fromTmdb, cardHtml, observeCards, serviceLink } from './app.js';
 import { TAG_LABEL } from './genres.js';
 import { esc, fmtDay, debounce } from './util.js';
 import { openSheet, redrawIfOpen, isOpen } from './sheet.js';
@@ -54,7 +54,7 @@ const REGION = { SA: 'Saudi Arabia', AE: 'the UAE', US: 'the United States', GB:
 function provSection(it) {
   const p = it.prov;
   const mine = new Set(S.prefs.services);
-  const row = (arr, kind) => arr.map((x) => `<span class="p${mine.has(x.id) ? ' mine' : ''}"><img src="${esc(T.poster(x.logo, 'w92'))}" alt="" loading="lazy">${esc(x.name)} <small>${kind}</small></span>`).join('');
+  const row = (arr, kind) => arr.map((x) => `<a class="p${mine.has(x.id) ? ' mine' : ''}" href="${esc(serviceLink(x.name, it))}" target="_blank" rel="noopener"><img src="${esc(T.poster(x.logo, 'w92'))}" alt="" loading="lazy">${esc(x.name)} <small>${kind}</small></a>`).join('');
   let inner;
   if (!it.tmdb) inner = '<p class="hint">Link this title to TMDB to see where it streams.</p>';
   else if (!p) inner = '<p class="hint">Checking…</p>';
