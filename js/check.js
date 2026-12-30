@@ -8,11 +8,11 @@ import { esc, now, sleep } from './util.js';
 import { openSheet, redrawIfOpen, isOpen, closeSheet } from './sheet.js';
 import { saveState } from './store.js';
 
-const st = { list: 'later', mode: 'tv', onlyOld: true, useAi: true, running: false, stop: false, done: 0, total: 0, phase: '', msg: '', aiErr: '' };
+const st = { list: 'later', mode: 'tv', onlyOld: true, useAi: true, running: false, stop: false, done: 0, total: 0, phase: '', msg: '', aiErr: '', res: null };
 const WEEK = 7 * 864e5;
 
 export function openCheck() {
-  Object.assign(st, { list: ui.tab, mode: ui.mode, msg: '', aiErr: '', useAi: Gemini.hasKey() });
+  if (!st.running) Object.assign(st, { list: ui.tab, mode: ui.mode, msg: '', aiErr: '', res: null, useAi: Gemini.hasKey() });
   openSheet(view);
 }
 
@@ -20,52 +20,78 @@ function targets() {
   return live(st.mode).filter((i) => i.list === st.list && inScope(i) && (i.tmdb || i.imdb)).filter((i) => !st.onlyOld || !i.checkedAt || now() - i.checkedAt > WEEK);
 }
 
+const sig = (it) => JSON.stringify([it.status, it.nextEp, it.seasonsN, (it.seasons || []).length, it.ending, it.ai?.verdict, it.ai?.next, it.imdbRating]);
+
 async function run() {
   const items = targets();
-  if (!items.length) { st.msg = 'Every title here was checked in the last 7 days.'; redrawIfOpen('check'); return; }
-  Object.assign(st, { running: true, stop: false, done: 0, total: items.length, phase: 'Checking status and seasons', msg: '', aiErr: '' });
+  if (!items.length) { st.msg = 'Every title here was checked in the last 7 days. Untick the box above to check them again.'; redrawIfOpen('check'); return; }
+  const res = { total: items.length, tmdbOk: 0, tmdbSkip: 0, tmdbFail: 0, aiOk: 0, aiFail: 0, aiSkip: 0, changed: 0, fails: [], aiStop: '' };
+  Object.assign(st, { running: true, stop: false, done: 0, total: items.length, phase: 'Checking status and seasons on TMDB', msg: '', aiErr: '', res: null });
   redrawIfOpen('check');
+  const before = new Map(items.map((it) => [it, sig(it)]));
   const queue = [...items];
   await Promise.all(Array.from({ length: 3 }, async () => {
     while (queue.length && !st.stop) {
       const it = queue.shift();
-      try { if (it.tmdb) applyDetails(it, await T.details(it.type, it.tmdb, true)); await fillImdb(it); } catch { /* skip */ }
+      if (!it.tmdb) res.tmdbSkip++;
+      else {
+        try { applyDetails(it, await T.details(it.type, it.tmdb, true)); res.tmdbOk++; }
+        catch (e) { res.tmdbFail++; res.fails.push([it.title, 'TMDB: ' + (e.message || 'could not load')]); }
+      }
+      try { await fillImdb(it); } catch { /* optional */ }
       it.checkedAt = now(); it.updatedAt = now();
       st.done++;
       if (st.done % 3 === 0) redrawIfOpen('check');
     }
   }));
   changed(true); await saveState(S);
-  let aiDone = 0;
   if (st.useAi && Gemini.hasKey() && !st.stop) {
     Object.assign(st, { done: 0, phase: 'Checking endings with Gemini' });
     redrawIfOpen('check');
-    for (const it of items) {
-      if (st.stop) break;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (st.stop) { res.aiSkip += items.length - i; break; }
       try {
         const r = await Gemini.check(it);
-        if (r) {
-          it.ai = r;
-          if (r.ending && (!it.ending || it.endingSrc === 'ai')) { it.ending = r.ending; it.endingSrc = 'ai'; }
-          it.updatedAt = now(); aiDone++;
-          changed(true);
-        }
+        it.ai = r;
+        if (r.ending && (!it.ending || it.endingSrc === 'ai')) { it.ending = r.ending; it.endingSrc = 'ai'; }
+        it.updatedAt = now(); res.aiOk++;
+        changed(true);
       } catch (e) {
-        st.aiErr = e.message;
-        if (e.code === 'key' || e.code === 'limit') break;
+        res.aiFail++; res.fails.push([it.title, 'Gemini: ' + (e.message || 'failed')]);
+        if (e.code === 'key' || e.code === 'limit' || e.code === 'net') { res.aiStop = e.message; res.aiSkip += items.length - i - 1; break; }
       }
       st.done++;
       redrawIfOpen('check');
-      await sleep(4500); // stays inside the free plan's per-minute limit
+      if (i < items.length - 1) await sleep(4500); // stays inside the free plan's per-minute limit
     }
     await saveState(S);
-  }
-  st.running = false;
-  st.msg = `Checked ${items.length} ${items.length === 1 ? 'title' : 'titles'}${aiDone ? `, ${aiDone} with an ending check` : ''}.`;
+  } else if (st.useAi && Gemini.hasKey()) res.aiSkip = items.length;
+  for (const it of items) if (before.get(it) !== sig(it)) res.changed++;
+  st.running = false; st.res = res;
+  const aiPart = st.useAi && Gemini.hasKey() ? `, Gemini answered ${res.aiOk}${res.aiFail ? `, ${res.aiFail} failed` : ''}` : '';
+  st.msg = `Checked ${res.total}: TMDB refreshed ${res.tmdbOk}${aiPart}. ${res.changed} with something new.`;
   ui.table = true;
-  if (isOpen('check')) closeSheet();
   render();
-  toast(st.msg);
+  if (!isOpen('check')) toast(st.msg + (res.fails.length ? ' Open Check all to see what failed.' : ''));
+  else redrawIfOpen('check');
+}
+
+function resultHtml(r) {
+  const ai = st.useAi && Gemini.hasKey();
+  const rows = [
+    ['Titles checked', r.total],
+    ['Refreshed from TMDB', r.tmdbOk + (r.tmdbSkip ? ` (${r.tmdbSkip} not linked to TMDB yet)` : '')],
+    ...(r.tmdbFail ? [['TMDB failed', r.tmdbFail]] : []),
+    ...(ai ? [['Gemini answered', r.aiOk], ['Gemini failed', r.aiFail], ...(r.aiSkip ? [['Gemini not tried', r.aiSkip]] : [])] : [['Gemini', Gemini.hasKey() ? 'Turned off for this check' : 'No key added']]),
+    ['Titles with something new', r.changed],
+  ];
+  const fails = r.fails.slice(0, 6).map(([t, m]) => `<li><b>${esc(t)}</b>: ${esc(m)}</li>`).join('');
+  return `<div class="box"><table class="kv">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(String(v))}</b></td></tr>`).join('')}</table>
+    ${r.aiStop ? `<p class="status err">Gemini stopped: ${esc(r.aiStop)}</p>` : ''}
+    ${fails ? `<p class="hint">What failed${r.fails.length > 6 ? ` (first 6 of ${r.fails.length})` : ''}:</p><ul class="fails">${fails}</ul>` : ''}
+    <p class="hint">Where to see it: the table on this list shows Status, Next, Ending, Verdict and Checked for every title. On the cards, look for the red or green "End:" tag, the blue next-season tag and the "Verdict:" tag. Open a title to read Gemini's one-line summary.</p>
+    <div class="row"><button class="btn primary" data-x="ckTable">Show the table</button></div></div>`;
 }
 
 const view = {
@@ -85,13 +111,14 @@ const view = {
       ${Gemini.hasKey() ? `<label class="toggle"><input type="checkbox" id="ckAi"${st.useAi ? ' checked' : ''}${st.running ? ' disabled' : ''}> Also check endings with Gemini</label>` : ''}
       <div class="row">${st.running ? '<button class="btn" data-x="ckStop">Stop</button>' : `<button class="btn primary" data-x="ckGo"${n ? '' : ' disabled'}>Check ${n} of ${all} ${n === 1 ? 'title' : 'titles'}</button>`}</div>
       ${st.running ? `<div class="progress"><i style="width:${pct}%"></i></div><p class="hint">${esc(st.phase)}: ${st.done} of ${st.total}. You can close this and keep browsing.</p>` : ''}
-      ${st.aiErr ? `<p class="status err">${esc(st.aiErr)}</p>` : ''}
-      ${st.msg ? `<p class="status ok">${esc(st.msg)}</p>` : ''}
+      ${st.msg ? `<p class="status ${st.res && (st.res.aiFail || st.res.tmdbFail) ? 'err' : 'ok'}">${esc(st.msg)}</p>` : ''}
+      ${st.res && !st.running ? resultHtml(st.res) : ''}
     </div>`;
   },
   onClick(e, x) {
     if (!x) return;
     if (x.dataset.x === 'ckGo') run();
+    else if (x.dataset.x === 'ckTable') { ui.table = true; closeSheet(); render(); }
     else if (x.dataset.x === 'ckStop') { st.stop = true; st.phase = 'Stopping'; redrawIfOpen('check'); }
     else if (x.dataset.x === 'toSettings') import('./settings.js').then((m) => m.openSettings('gemini'));
   },

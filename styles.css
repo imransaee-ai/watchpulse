@@ -248,3 +248,9 @@ body.me-on .tabs button[aria-selected=true]{border-color:var(--metime)}
 .wt .name{position:sticky;inset-inline-start:0;background:var(--panel);z-index:1}
 .wt th.name{background:var(--bg2)}
 .btn[data-act=table][aria-pressed=true]{border-color:var(--ink)}
+
+.kv{width:100%;border-collapse:collapse;font-size:14px;margin-bottom:6px}
+.kv td{padding:5px 0;border-bottom:1px solid var(--line)}
+.kv td:last-child{text-align:end}
+.fails{margin:4px 0 8px;padding-inline-start:18px;font-size:13.5px;color:var(--mute)}
+.fails li{margin:3px 0}

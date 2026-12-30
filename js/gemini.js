@@ -6,6 +6,7 @@ import { sleep } from './util.js';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models/';
 export const DEFAULT_MODEL = 'gemini-flash-latest';
+const FALLBACK_MODEL = 'gemini-2.5-flash';
 let key = '';
 export function setKey(k) { key = String(k || '').trim(); }
 export function hasKey() { return !!key; }
@@ -35,36 +36,43 @@ async function call(model, body) {
   throw new GeminiError(msg || `Gemini answered with an error (${res.status}).`, res.status === 400 ? 'bad' : 'other');
 }
 
+function answerText(j) { return (j?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join(''); }
 function parse(j) {
-  const text = (j?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
-  const m = text.match(/\{[\s\S]*\}/);
+  const m = answerText(j).match(/\{[\s\S]*\}/);
   if (!m) return null;
   try { return JSON.parse(m[0]); } catch { return null; }
 }
-
+function why(j) {
+  const t = answerText(j).replace(/\s+/g, ' ').trim();
+  const fr = j?.candidates?.[0]?.finishReason || j?.promptFeedback?.blockReason || '';
+  if (!t) return `Gemini gave an empty answer${fr ? ` (${fr.toLowerCase()})` : ''}.`;
+  return `Gemini's answer was not in the expected form: "${t.slice(0, 90)}${t.length > 90 ? '…' : ''}"`;
+}
 const ENDINGS = new Set(['satisfying', 'open', 'cliffhanger', 'rushed']);
 const VERDICTS = new Set(['watch', 'continue', 'wait', 'avoid']);
 
-// Returns a small, checked record, or null when the answer was unusable.
+// Returns a small, checked record, or throws a GeminiError that says why.
 export async function check(it) {
   if (!key) return null;
-  const model = lsGet('wp.geminiModel') || DEFAULT_MODEL;
+  let model = lsGet('wp.geminiModel') || DEFAULT_MODEL;
   const base = { contents: [{ parts: [{ text: prompt(it) }] }], generationConfig: { temperature: 0.2 } };
-  let j;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let j, r = null, tool = true, limitWait = false;
+  for (let attempt = 0; attempt < 4 && !r; attempt++) {
     try {
-      // With Google Search grounding first; without it if the key's plan refuses it.
-      j = await call(model, attempt < 2 ? { ...base, tools: [{ google_search: {} }] } : base);
-      break;
+      // With Google Search grounding first; without it if the key's plan refuses it
+      // or the grounded answer can't be read.
+      j = await call(model, tool ? { ...base, tools: [{ google_search: {} }] } : base);
+      r = parse(j);
+      if (!r) { if (!tool) break; tool = false; }
     } catch (e) {
-      if (e.code === 'limit' && attempt === 0) { await sleep(20000); continue; }
-      if (e.code === 'bad' && attempt < 2) { attempt = 1; continue; }
+      if (e.code === 'limit' && !limitWait) { limitWait = true; await sleep(20000); continue; }
+      if (e.code === 'bad' && tool) { tool = false; continue; }
+      if (e.code === 'model' && model === DEFAULT_MODEL) { model = FALLBACK_MODEL; continue; }
       if (e.code === 'model') throw new GeminiError(`The Gemini model "${model}" was not found. Clear the model box in Settings.`, 'key');
       throw e;
     }
   }
-  const r = parse(j);
-  if (!r) return null;
+  if (!r) throw new GeminiError(why(j), 'parse');
   const s = (v) => String(v || '').toLowerCase().trim();
   return {
     status: s(r.status).slice(0, 20),
