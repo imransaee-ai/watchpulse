@@ -13,7 +13,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.5.1';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -557,7 +557,10 @@ function renderExplore() {
     body = hero + `<p class="hint">Tap a button on each card to sort it, then move them all at once. ${S.prefs.onlyMyServices && S.prefs.services.length ? 'Showing titles on your services in ' + esc(S.prefs.region) + '.' : ''}</p><div class="grid">${items.map((i) => cardHtml(i)).join('')}</div><div class="more"><button class="btn" data-act="newpicks">${icon('refresh')}New picks</button></div>`;
   }
   main().innerHTML = chips + sweep + body;
-  if (T.hasKey() && items.filter((i) => !i.staged).length < 18 && !exploreBusy) refill();
+  // Fetch more automatically only once per filter until something new arrives,
+  // so a filter with few results can't keep refetching and freeze the app.
+  const pk = poolKey();
+  if (T.hasKey() && items.filter((i) => !i.staged).length < 18 && !exploreBusy && !autoTried.has(pk)) { autoTried.add(pk); refill(); }
 }
 
 function cursorAll() { try { return JSON.parse(lsGet('wp.cursor', '{}')) || {}; } catch { return {}; } }
@@ -593,6 +596,7 @@ async function exploreQuery(mode, theme) {
 }
 
 let exploreBusy = false;
+const autoTried = new Set();
 export async function refill(advance = false) {
   if (exploreBusy || !T.hasKey()) return;
   exploreBusy = true;
@@ -621,6 +625,7 @@ export async function refill(advance = false) {
         added++;
       }
     }
+    if (added > 0) autoTried.delete(pk);
     if (cur.page >= cur.total) cur.page = cur.total;
     all[pk] = cur; lsSet('wp.cursor', JSON.stringify(all));
     changed(false);
@@ -648,6 +653,7 @@ function sweep() {
 
 function newPicks() {
   const pk = poolKey();
+  autoTried.delete(pk);
   for (const it of live(ui.mode)) if (it.list === 'explore' && it.pool === pk && !it.staged && !it.discussed && !it.note && !it.metime && !it.audio && !it.ending && !seenCount(it)) delete S.items[it.key];
   changed(false);
   render();
@@ -838,7 +844,7 @@ function onClick(e) {
   else if (act === 'go1') { const it = getItem(key); if (it?.staged) setList(key, it.staged); }
   else if (act === 'sweep') sweep();
   else if (act === 'theme') { ui.theme = t.dataset.theme; render(); }
-  else if (act === 'refill') refill();
+  else if (act === 'refill') { autoTried.delete(poolKey()); refill(); }
   else if (act === 'newpicks') newPicks();
   else if (act === 'more') { ui.show += 60; render(); }
   else if (act === 'fHindi') { ui.hindi = !ui.hindi; render(); }
@@ -928,7 +934,18 @@ async function boot() {
     if (e.target.id === 'sortSel') { ui.sort = e.target.value; render(); }
     else if (e.target.id === 'exOrigin') { S.prefs.exploreOrigin = e.target.value; savePrefs(); render(); }
   });
-  render();
+  // If the last start never finished (the page froze), start with default filters.
+  // Only view settings are reset; saved lists, keys and picks are untouched.
+  if (lsGet('wp.booting') === '1' || /[?&]safe\b/.test(location.search)) {
+    Object.assign(ui, { tab: ui.tab === 'explore' ? 'next' : ui.tab, theme: 'foryou', table: false, q: '' });
+    S.prefs.exploreOrigin = ''; S.prefs.exploreDone = false; savePrefs();
+    lsSet('wp.cursor', null);
+    setTimeout(() => toast('WatchPulse reset its filters after a problem. Your lists are safe.'), 600);
+  }
+  lsSet('wp.booting', '1');
+  try { render(); } catch (e) { main().innerHTML = `<div class="empty"><h3>Something went wrong showing this tab</h3><p>${esc(e.message || e)}</p></div>`; }
+  setTimeout(() => lsSet('wp.booting', null), 1200);
+  window.addEventListener('pagehide', () => lsSet('wp.booting', null));
   try { await navigator.storage?.persist?.(); } catch { /* optional */ }
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   if (syncState().on) { syncDot(syncState().err ? 'err' : 'ok'); syncNow(false); }

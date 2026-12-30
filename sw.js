@@ -1,6 +1,6 @@
 // Offline support: the app itself works without a connection, and posters
 // already seen are kept. TMDB and GitHub requests always go to the network.
-const VERSION = 'wp-1.5.0';
+const VERSION = 'wp-1.5.1';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/util.js', 'js/genres.js', 'js/importers.js', 'js/match.js', 'js/store.js', 'js/tmdb.js', 'js/sync.js', 'js/sheet.js', 'js/detail.js', 'js/search.js', 'js/settings.js', 'js/omdb.js', 'js/gemini.js', 'js/check.js', 'icons/icon-192.png', 'icons/icon-512.png'];
 const IMG = 'wp-img';
 
