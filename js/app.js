@@ -11,7 +11,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.3.2';
+export const VERSION = '1.3.3';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -287,7 +287,16 @@ export function vote(key, v) {
   toast(it.vote > 0 ? 'Got it: more like this' : it.vote < 0 ? 'Got it: less like this' : 'Thumbs cleared');
 }
 
-export const endingLink = (it) => `https://www.google.com/search?q=${encodeURIComponent(`${it.title}${it.year ? ' ' + it.year : ''} ${it.type === 'tv' ? 'series' : 'movie'} ending no spoilers, rating, where to watch Saudi Arabia, worth watching`)}`;
+// Google it: opens Google AI Mode with a short version of your review
+// question, filled in for this title.
+const TASTE = 'mystery, sci-fi, supernatural, time travel, parallel worlds, conspiracies, secret organisations, survival, apocalyptic settings, creatures, action and big reveals';
+export function reviewPrompt(it) {
+  const name = `${it.title}${it.year ? ` (${it.year} ${it.type === 'tv' ? 'series' : 'movie'})` : it.type === 'tv' ? ' (series)' : ' (movie)'}`;
+  return it.type === 'tv'
+    ? `Spoiler-free review of ${name}, all seasons: ending type (satisfying, open, cliffhanger or cancelled), are the main mysteries resolved, renewal status (confirmed vs rumour), each season's year and gaps, lead cast changes, quality by season, pacing and payoff, fit for a fan of ${TASTE}. Flag if dated. Verdict: Watch, Continue, Wait for next season or Avoid.`
+    : `Spoiler-free review of ${name}: ending (satisfying or open), sequel status (confirmed vs rumour), release year and whether it feels dated, production quality, pacing and payoff, fit for a fan of ${TASTE}. Verdict: Watch or Avoid.`;
+}
+export const endingLink = (it) => `https://www.google.com/search?udm=50&q=${encodeURIComponent(reviewPrompt(it))}`;
 
 export function redrawCard(key) {
   const it = getItem(key);
