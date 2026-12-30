@@ -1,9 +1,9 @@
 // Title details: where to watch, story, seasons, tags, links, similar titles.
 import * as T from './tmdb.js';
-import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, getSeasons, provNames, fromTmdb, cardHtml, observeCards, serviceLink } from './app.js';
-import { TAG_LABEL } from './genres.js';
+import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, getSeasons, provNames, provHtml, ui, render, fromTmdb, cardHtml, observeCards, serviceLink } from './app.js';
+import { TAG_LABEL, themesOf, themeLabel } from './genres.js';
 import { esc, fmtDay, debounce } from './util.js';
-import { openSheet, redrawIfOpen, isOpen } from './sheet.js';
+import { openSheet, redrawIfOpen, isOpen, closeSheet } from './sheet.js';
 
 let key = null;
 let more = false;
@@ -82,6 +82,15 @@ function segHtml(field, opts, val) {
   return `<div class="seg" data-field="${field}">${opts.map(([v, l]) => `<button data-x="seg" data-v="${v}" aria-pressed="${(val || '') === v}">${esc(l)}</button>`).join('')}</div>`;
 }
 
+// Genres and themes for this title; a tap filters the current tab by it.
+function tagsSection(it) {
+  const g = genreLabels(it), gl = g.join(' ').toLowerCase();
+  const th = themesOf(it).filter((t) => !gl.includes(themeLabel(t).toLowerCase()));
+  if (!g.length && !th.length) return '';
+  const chip = (kind, v, l) => `<button class="chip" data-x="tagF" data-kind="${kind}" data-v="${esc(v)}">${esc(l)}</button>`;
+  return `<section class="sec"><h3>Tags</h3><div class="chips wrap">${g.map((x) => chip('genre', x, x)).join('')}${th.map((t) => chip('theme', t, themeLabel(t))).join('')}</div><p class="hint" style="margin-top:6px">Tap a tag to filter this tab by it.</p></section>`;
+}
+
 const view = {
   id: 'detail',
   title: () => getItem(key)?.title || 'Title',
@@ -100,10 +109,11 @@ const view = {
           <div class="meta">${[it.year, it.type === 'tv' ? 'Series' : 'Movie', originLabel(it), rt].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('<span class="dot">·</span>')}</div>
           ${genres ? `<div class="genres">${esc(genres)}</div>` : ''}
           <div style="margin-top:6px">${badgesHtml(it, { match: m })}</div>
-          <div class="row2" style="margin-top:6px">${thumbsHtml(it)}<span class="hint" style="margin:0">More or less like this</span></div>
+          <div class="row2" style="margin-top:6px">${thumbsHtml(it)}<a class="chk" data-act="google" data-key="${esc(it.key)}" href="${ending(it)}" target="_blank" rel="noopener">Google it ${icon('ext')}</a>${provHtml(it)}</div>
           ${why.length ? `<p class="hint" style="margin:6px 0 0">Matches what you like: ${esc(why.join(', '))}</p>` : ''}
         </div></div>
       ${pillsHtml(it, 'dpills')}
+      ${tagsSection(it)}
       ${provSection(it)}
       <section class="sec"><h3>Story</h3>${it.overview ? `<p class="overview${more ? '' : ' clamp'}">${esc(it.overview)}</p>${it.overview.length > 240 ? `<button class="linkbtn" data-x="more">${more ? 'Show less' : 'Read more'}</button>` : ''}` : '<p class="hint">No summary yet.</p>'}</section>
       ${seasonsSection(it)}
@@ -122,6 +132,12 @@ const view = {
     if (!it) return;
     const a = x.dataset.x;
     if (a === 'more') { more = !more; redrawIfOpen('detail'); }
+    else if (a === 'tagF') {
+      const v = x.dataset.v;
+      if (x.dataset.kind === 'theme') { if (ui.tab === 'explore') ui.theme = v; else ui.themeF = v; }
+      else { if (ui.tab === 'explore') ui.tab = it.list !== 'explore' ? it.list : 'next'; ui.genre = v; }
+      closeSheet(); render();
+    }
     else if (a === 'seg') {
       const field = x.closest('[data-field]').dataset.field;
       const saved = ensureSaved(it);

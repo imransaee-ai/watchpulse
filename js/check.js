@@ -6,13 +6,17 @@ import * as Gemini from './gemini.js';
 import { S, ui, live, inScope, applyDetails, changed, render, toast, LISTS, fillImdb } from './app.js';
 import { esc, now, sleep } from './util.js';
 import { openSheet, redrawIfOpen, isOpen, closeSheet } from './sheet.js';
-import { saveState } from './store.js';
+import { saveState, lsGet, lsSet } from './store.js';
 
 const st = { list: 'later', mode: 'tv', onlyOld: true, useAi: true, running: false, stop: false, done: 0, total: 0, phase: '', msg: '', aiErr: '', res: null };
 const WEEK = 7 * 864e5;
 
 export function openCheck() {
-  if (!st.running) Object.assign(st, { list: ui.tab, mode: ui.mode, msg: '', aiErr: '', res: null, useAi: Gemini.hasKey() });
+  if (!st.running) {
+    Object.assign(st, { list: ui.tab, mode: ui.mode, msg: '', aiErr: '', res: null, useAi: Gemini.hasKey() });
+    // Show the last saved result for this list until a new check runs.
+    try { const last = JSON.parse(lsGet('wp.lastCheck', '{}') || '{}')[`${ui.mode}:${ui.tab}`]; if (last) Object.assign(st, { res: last.res, msg: last.msg, lastAt: last.at, lastAi: last.ai }); } catch { /* none */ }
+  }
   openSheet(view);
 }
 
@@ -71,6 +75,8 @@ async function run() {
   st.running = false; st.res = res;
   const aiPart = st.useAi && Gemini.hasKey() ? `, Gemini answered ${res.aiOk}${res.aiFail ? `, ${res.aiFail} failed` : ''}` : '';
   st.msg = `Checked ${res.total}: TMDB refreshed ${res.tmdbOk}${aiPart}. ${res.changed} with something new.`;
+  st.lastAt = now(); st.lastAi = st.useAi && Gemini.hasKey();
+  try { const all = JSON.parse(lsGet('wp.lastCheck', '{}') || '{}'); all[`${st.mode}:${st.list}`] = { res, msg: st.msg, at: st.lastAt, ai: st.lastAi }; lsSet('wp.lastCheck', JSON.stringify(all)); } catch { /* storage full */ }
   ui.table = true;
   render();
   if (!isOpen('check')) toast(st.msg + (res.fails.length ? ' Open Check all to see what failed.' : ''));
@@ -78,7 +84,7 @@ async function run() {
 }
 
 function resultHtml(r) {
-  const ai = st.useAi && Gemini.hasKey();
+  const ai = st.lastAi ?? (st.useAi && Gemini.hasKey());
   const rows = [
     ['Titles checked', r.total],
     ['Refreshed from TMDB', r.tmdbOk + (r.tmdbSkip ? ` (${r.tmdbSkip} not linked to TMDB yet)` : '')],
@@ -86,10 +92,10 @@ function resultHtml(r) {
     ...(ai ? [['Gemini answered', r.aiOk], ['Gemini failed', r.aiFail], ...(r.aiSkip ? [['Gemini not tried', r.aiSkip]] : [])] : [['Gemini', Gemini.hasKey() ? 'Turned off for this check' : 'No key added']]),
     ['Titles with something new', r.changed],
   ];
-  const fails = r.fails.slice(0, 6).map(([t, m]) => `<li><b>${esc(t)}</b>: ${esc(m)}</li>`).join('');
-  return `<div class="box"><table class="kv">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(String(v))}</b></td></tr>`).join('')}</table>
+  const fails = r.fails.slice(0, 12).map(([t, m]) => `<li><b>${esc(t)}</b>: ${esc(m)}</li>`).join('');
+  return `<div class="box"><p class="hint" style="margin-top:0"><b>Last check${st.lastAt ? ': ' + esc(new Date(st.lastAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) : ''}</b></p><table class="kv">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(String(v))}</b></td></tr>`).join('')}</table>
     ${r.aiStop ? `<p class="status err">Gemini stopped: ${esc(r.aiStop)}</p>` : ''}
-    ${fails ? `<p class="hint">What failed${r.fails.length > 6 ? ` (first 6 of ${r.fails.length})` : ''}:</p><ul class="fails">${fails}</ul>` : ''}
+    ${fails ? `<p class="hint">What failed${r.fails.length > 12 ? ` (first 12 of ${r.fails.length})` : ''}:</p><ul class="fails">${fails}</ul>` : ''}
     <p class="hint">Where to see it: the table on this list shows Status, Next, Ending, Verdict and Checked for every title. On the cards, look for the red or green "End:" tag, the blue next-season tag and the "Verdict:" tag. Open a title to read Gemini's one-line summary.</p>
     <div class="row"><button class="btn primary" data-x="ckTable">Show the table</button></div></div>`;
 }
@@ -117,7 +123,7 @@ const view = {
   },
   onClick(e, x) {
     if (!x) return;
-    if (x.dataset.x === 'ckGo') run();
+    if (x.dataset.x === 'ckGo') { st.res = null; st.msg = ''; run(); }
     else if (x.dataset.x === 'ckTable') { ui.table = true; closeSheet(); render(); }
     else if (x.dataset.x === 'ckStop') { st.stop = true; st.phase = 'Stopping'; redrawIfOpen('check'); }
     else if (x.dataset.x === 'toSettings') import('./settings.js').then((m) => m.openSettings('gemini'));

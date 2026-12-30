@@ -7,6 +7,7 @@ import { sleep } from './util.js';
 const API = 'https://generativelanguage.googleapis.com/v1beta/models/';
 export const DEFAULT_MODEL = 'gemini-flash-latest';
 const FALLBACK_MODEL = 'gemini-2.5-flash';
+const LITE_MODEL = 'gemini-2.5-flash-lite';
 let key = '';
 export function setKey(k) { key = String(k || '').trim(); }
 export function hasKey() { return !!key; }
@@ -29,9 +30,10 @@ async function call(model, body) {
   try { j = await res.json(); } catch { j = null; }
   if (res.ok) return j;
   const msg = j?.error?.message || '';
-  if (res.status === 429) throw new GeminiError('Gemini is busy or today\'s free limit is used up.', 'limit');
-  if (res.status === 400 && /api key/i.test(msg)) throw new GeminiError('Gemini did not accept the key. Check it in Settings.', 'key');
-  if (res.status === 403) throw new GeminiError('This Gemini key is not allowed to make this call. Check it in Settings.', 'key');
+  const g = msg ? ` Google said: "${msg.replace(/\s+/g, ' ').slice(0, 160)}"` : ` (error ${res.status})`;
+  if (res.status === 429) throw new GeminiError('Gemini is busy or the free limit is used up.' + g, 'limit');
+  if (res.status === 400 && /api key/i.test(msg)) throw new GeminiError('Gemini did not accept the key. Check it in Settings.' + g, 'key');
+  if (res.status === 403) throw new GeminiError('This Gemini key is not allowed to make this call.' + g, 'key');
   if (res.status === 404) throw new GeminiError('model', 'model');
   throw new GeminiError(msg || `Gemini answered with an error (${res.status}).`, res.status === 400 ? 'bad' : 'other');
 }
@@ -56,8 +58,8 @@ export async function check(it) {
   if (!key) return null;
   let model = lsGet('wp.geminiModel') || DEFAULT_MODEL;
   const base = { contents: [{ parts: [{ text: prompt(it) }] }], generationConfig: { temperature: 0.2 } };
-  let j, r = null, tool = true, limitWait = false;
-  for (let attempt = 0; attempt < 4 && !r; attempt++) {
+  let j, r = null, tool = true, limitWait = false, lite = false;
+  for (let attempt = 0; attempt < 6 && !r; attempt++) {
     try {
       // With Google Search grounding first; without it if the key's plan refuses it
       // or the grounded answer can't be read.
@@ -65,6 +67,10 @@ export async function check(it) {
       r = parse(j);
       if (!r) { if (!tool) break; tool = false; }
     } catch (e) {
+      // Out of quota: search grounding has its own, smaller free limit, so try
+      // without it, then on the lighter model, before giving up.
+      if (e.code === 'limit' && tool) { tool = false; continue; }
+      if (e.code === 'limit' && !lite && !lsGet('wp.geminiModel')) { lite = true; model = LITE_MODEL; continue; }
       if (e.code === 'limit' && !limitWait) { limitWait = true; await sleep(20000); continue; }
       if (e.code === 'bad' && tool) { tool = false; continue; }
       if (e.code === 'model' && model === DEFAULT_MODEL) { model = FALLBACK_MODEL; continue; }

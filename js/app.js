@@ -2,7 +2,7 @@
 import * as T from './tmdb.js';
 import { loadState, saveState, snapshot, keyFor, lsGet, lsSet, compactState, mergeInto, SAVED_LISTS, kvGet } from './store.js';
 import { esc, debounce, yearOf, localDate, parseDay, addDays, fmtDay, now, sleep } from './util.js';
-import { tagsFromIds, genreNames, TAG_LABEL, DISCOVER_GENRES, DISCOVER_WITHOUT, THEMES } from './genres.js';
+import { tagsFromIds, genreNames, TAG_LABEL, DISCOVER_GENRES, DISCOVER_WITHOUT, THEMES, themesOf, themeLabel } from './genres.js';
 import { buildProfile, matchScore, bestRating, whyMatch, safeToStart, cleanKw } from './match.js';
 import * as Omdb from './omdb.js';
 import * as Gemini from './gemini.js';
@@ -13,7 +13,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.5.2';
+export const VERSION = '1.6.0';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -53,7 +53,7 @@ export const ICONS = {
 export const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
 export let S = null;
-export const ui = { mode: 'tv', tab: 'explore', q: '', sort: 'recent', hindi: false, iptv: false, me: false, table: false, hideCanceled: false, safe: false, origin: '', genre: '', mt: '', theme: 'foryou', show: 60, openDesc: new Set() };
+export const ui = { mode: 'tv', tab: 'explore', q: '', sort: 'recent', hindi: false, iptv: false, me: false, table: false, hideCanceled: false, safe: false, origin: '', genre: '', themeF: '', mt: '', theme: 'foryou', show: 60, openDesc: new Set() };
 export const temp = new Map();
 let profile = {};
 export let iptvMatch = () => false;
@@ -242,7 +242,7 @@ export function badgesHtml(it, opts = {}) {
 const LANG = { en: 'English', ko: 'Korean', ja: 'Japanese', hi: 'Hindi', es: 'Spanish', de: 'German', fr: 'French', tr: 'Turkish', it: 'Italian', da: 'Danish', no: 'Norwegian', sv: 'Swedish', zh: 'Chinese', cn: 'Cantonese', ar: 'Arabic', pt: 'Portuguese', pl: 'Polish', th: 'Thai', ta: 'Tamil', te: 'Telugu', ml: 'Malayalam', nl: 'Dutch', ru: 'Russian', is: 'Icelandic', fi: 'Finnish', he: 'Hebrew', id: 'Indonesian', tl: 'Filipino', ur: 'Urdu' };
 export const langName = (c) => LANG[c] || String(c).toUpperCase();
 
-function provHtml(it) {
+export function provHtml(it) {
   const p = it.prov;
   if (it.myProv?.length) return `<span class="myprov">${icon('play')}${it.myProv.map((n) => (n === 'IPTV' ? esc(n) : `<a href="${esc(serviceLink(n, it))}" target="_blank" rel="noopener">${esc(n)}</a>`)).join(', ')}</span>`;
   if (!p || !p.flat || !p.flat.length) return '';
@@ -466,6 +466,7 @@ function filtered(items) {
     && (!ui.origin || originKey(it) === ui.origin)
     && (!ui.safe || safeToStart(it))
     && (!ui.genre || genreLabels(it).includes(ui.genre))
+    && (!ui.themeF || themesOf(it).includes(ui.themeF))
     );
 }
 
@@ -482,8 +483,9 @@ function sortItems(items, how) {
 
 // Chips built from what is in the list: languages and genres with counts.
 function chipRows(base) {
-  const langs = new Map(), genres = new Map();
+  const langs = new Map(), genres = new Map(), themes = new Map();
   for (const it of base) {
+    for (const t of themesOf(it)) themes.set(t, (themes.get(t) || 0) + 1);
     const o = originKey(it);
     if (o) langs.set(o, (langs.get(o) || 0) + 1);
     for (const g of genreLabels(it)) genres.set(g, (genres.get(g) || 0) + 1);
@@ -492,7 +494,8 @@ function chipRows(base) {
   const quick = [['fSafe', 'Safe to start', ui.safe], ['fHindi', 'Hindi audio', ui.hindi], ['fIptv', 'On my IPTV', ui.iptv], ['fCanceled', 'Hide canceled', ui.hideCanceled]];
   const mt = false ? `<div class="chips scroll">${[['', 'All'], ['next', 'Watch Next'], ['watching', 'Watching'], ['later', 'Watch Later'], ['watched', 'Watched'], ['explore', 'Not sorted']].map(([v, l]) => `<button class="chip" data-act="mt" data-v="${v}" aria-pressed="${ui.mt === v}">${l}</button>`).join('')}</div>` : '';
   return `${mt}<div class="chips scroll">${quick.map(([a, l, on]) => `<button class="chip" data-act="${a}" aria-pressed="${on}">${l}</button>`).join('')}</div>
-    ${genres.size || langs.size ? `<div class="chips scroll">${top(langs).map(([c, n]) => `<button class="chip" data-act="fOrigin" data-v="${esc(c)}" aria-pressed="${ui.origin === c}">${esc(originName(c, ui.mode))} <small>${n}</small></button>`).join('')}${top(genres).map(([g, n]) => `<button class="chip" data-act="fGenre" data-v="${esc(g)}" aria-pressed="${ui.genre === g}">${esc(g)} <small>${n}</small></button>`).join('')}</div>` : ''}`;
+    ${genres.size || langs.size ? `<div class="chips scroll">${top(langs).map(([c, n]) => `<button class="chip" data-act="fOrigin" data-v="${esc(c)}" aria-pressed="${ui.origin === c}">${esc(originName(c, ui.mode))} <small>${n}</small></button>`).join('')}${top(genres).map(([g, n]) => `<button class="chip" data-act="fGenre" data-v="${esc(g)}" aria-pressed="${ui.genre === g}">${esc(g)} <small>${n}</small></button>`).join('')}</div>` : ''}
+    ${themes.size ? `<div class="chips scroll">${top(themes).filter(([t]) => ui.themeF === t || ![...genres.keys()].join(' ').toLowerCase().includes(themeLabel(t).toLowerCase())).map(([t, n]) => `<button class="chip" data-act="fTheme" data-v="${esc(t)}" aria-pressed="${ui.themeF === t}">${esc(themeLabel(t))} <small>${n}</small></button>`).join('')}</div>` : ''}`;
 }
 
 function toolbarHtml(base) {
@@ -530,7 +533,7 @@ function renderList() {
   const what = ui.mode === 'tv' ? 'series' : 'movies';
   const tip = ui.me ? 'Your Me list is on. Tap Me on any card to add a title to it, or turn Me off at the top to see everything else.' : ui.tab === 'pass' ? 'Titles you mark Not for me stay here and never come back in Explore.' : ui.tab === 'watched' || ui.tab === 'later' ? 'Import your IMDb lists, or file titles from Explore with the buttons on each card.' : 'File titles here from Explore or search with the buttons on each card.';
   const empty = `<div class="empty"><h3>No ${what} in ${esc(L.label)} yet</h3><p>${tip}</p><div class="row"><button class="btn primary" data-act="tab" data-tab="explore">Go to Explore</button><button class="btn" data-act="settings" data-sec="import">Import lists</button></div></div>`;
-  const filteredOn = ui.q || ui.hindi || ui.iptv || ui.hideCanceled || ui.safe || ui.origin || ui.genre || ui.mt;
+  const filteredOn = ui.q || ui.hindi || ui.iptv || ui.hideCanceled || ui.safe || ui.origin || ui.genre || ui.themeF || ui.mt;
   main().innerHTML = (base.length ? toolbarHtml(base) : '') + (items.length
     ? `<p class="hint">${items.length} ${items.length === 1 ? 'title' : 'titles'}${filteredOn ? ` · <button class="linkbtn" data-act="clearF">Clear filters</button>` : ''}</p>${ui.table ? tableHtml(items.slice(0, ui.show)) : `<div class="grid">${items.slice(0, ui.show).map((i) => cardHtml(i)).join('')}</div>`}${items.length > ui.show ? `<div class="more"><button class="btn" data-act="more">Show more (${items.length - ui.show})</button></div>` : ''}`
     : (filteredOn ? '<div class="empty"><h3>Nothing matches these filters</h3><div class="row"><button class="btn" data-act="clearF">Clear filters</button></div></div>' : empty));
@@ -588,6 +591,7 @@ async function exploreQuery(mode, theme) {
   if (theme === 'foryou') q.with_genres = DISCOVER_GENRES[mode].join('|');
   else if (theme === 'new') { q.with_genres = DISCOVER_GENRES[mode].join('|'); q[mode === 'tv' ? 'first_air_date.gte' : 'primary_release_date.gte'] = localDate(addDays(new Date(), -365)); q['vote_count.gte'] = 20; q['vote_average.gte'] = Math.min(p.minRating, 6.8); }
   else if (theme === 'toprated') { q.sort_by = 'vote_average.desc'; q['vote_count.gte'] = mode === 'tv' ? 500 : 2000; q.with_genres = DISCOVER_GENRES[mode].join('|'); }
+  else if (THEMES.find((t) => t.id === theme)?.g?.[mode]) { q.with_genres = THEMES.find((t) => t.id === theme).g[mode].join(','); q['vote_count.gte'] = mode === 'tv' ? 60 : 200; }
   else { const kw = await themeKeywords(theme); if (!kw.length) return null; q.with_keywords = kw.join('|'); q['vote_count.gte'] = mode === 'tv' ? 40 : 150; q['vote_average.gte'] = Math.min(p.minRating, 6.8); }
   if (p.exploreOrigin) q.with_origin_country = p.exploreOrigin === 'CN' ? 'CN|TW|HK' : p.exploreOrigin;
   if (mode === 'tv' && p.exploreDone) q.with_status = '3';
@@ -838,9 +842,10 @@ function onClick(e) {
   else if (act === 'fSafe') { ui.safe = !ui.safe; render(); }
   else if (act === 'exDone') { S.prefs.exploreDone = !S.prefs.exploreDone; savePrefs(); render(); }
   else if (act === 'vote') { vote(key, Number(t.dataset.v)); if (!t.closest('.sheet')) redrawCard(key); }
+  else if (act === 'fTheme') { ui.themeF = ui.themeF === t.dataset.v ? '' : t.dataset.v; render(); }
   else if (act === 'fGenre') { ui.genre = ui.genre === t.dataset.v ? '' : t.dataset.v; render(); }
   else if (act === 'mt') { ui.mt = t.dataset.v; render(); }
-  else if (act === 'clearF') { Object.assign(ui, { q: '', hindi: false, iptv: false, hideCanceled: false, safe: false, origin: '', genre: '', mt: '' }); render(); }
+  else if (act === 'clearF') { Object.assign(ui, { q: '', hindi: false, iptv: false, hideCanceled: false, safe: false, origin: '', genre: '', themeF: '', mt: '' }); render(); }
   else if (act === 'go1') { const it = getItem(key); if (it?.staged) setList(key, it.staged); }
   else if (act === 'sweep') sweep();
   else if (act === 'theme') { ui.theme = t.dataset.theme; render(); }

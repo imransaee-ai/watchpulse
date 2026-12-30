@@ -254,3 +254,5 @@ body.me-on .tabs button[aria-selected=true]{border-color:var(--metime)}
 .kv td:last-child{text-align:end}
 .fails{margin:4px 0 8px;padding-inline-start:18px;font-size:13.5px;color:var(--mute)}
 .fails li{margin:3px 0}
+
+.chips.wrap{flex-wrap:wrap;overflow:visible}
