@@ -11,7 +11,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.3.3';
+export const VERSION = '1.3.4';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -264,7 +264,7 @@ export function cardHtml(it, opts = {}) {
       <div class="meta">${meta}</div>
       ${genres ? `<div class="genres">${esc(genres)}</div>` : ''}
       ${badgesHtml(it, { match: m })}
-      <div class="row2">${thumbsHtml(it)}<a class="chk" href="${endingLink(it)}" target="_blank" rel="noopener">Google it ${icon('ext')}</a>${provHtml(it)}</div>
+      <div class="row2">${thumbsHtml(it)}<a class="chk" data-act="google" href="${endingLink(it)}" target="_blank" rel="noopener">Google it ${icon('ext')}</a>${provHtml(it)}</div>
     </div>
     ${desc}
     ${pillsHtml(it)}
@@ -297,6 +297,26 @@ export function reviewPrompt(it) {
     : `Spoiler-free review of ${name}: ending (satisfying or open), sequel status (confirmed vs rumour), release year and whether it feels dated, production quality, pacing and payoff, fit for a fan of ${TASTE}. Verdict: Watch or Avoid.`;
 }
 export const endingLink = (it) => `https://www.google.com/search?udm=50&q=${encodeURIComponent(reviewPrompt(it))}`;
+const AI_MODE = 'https://www.google.com/search?udm=50';
+
+// Copies the review question and opens AI Mode empty, which skips Google's
+// check on questions that arrive in a link. If copying is blocked, the
+// filled-in link opens instead.
+export function googleIt(key) {
+  const it = getItem(key);
+  if (!it) return;
+  const go = (url) => { const w = window.open(url, '_blank'); if (w) { try { w.opener = null; } catch { /* ignore */ } } else location.href = url; };
+  let done = false;
+  const fallback = () => { if (done) return; done = true; go(endingLink(it)); };
+  try {
+    navigator.clipboard.writeText(reviewPrompt(it)).then(() => {
+      if (done) return; done = true;
+      toast('Question copied. Long-press the box in AI Mode and tap Paste.');
+      go(AI_MODE);
+    }, fallback);
+    setTimeout(fallback, 1500);
+  } catch { fallback(); }
+}
 
 export function redrawCard(key) {
   const it = getItem(key);
@@ -735,6 +755,7 @@ function onClick(e) {
       observeCards();
     } else setList(key, l);
   }
+  else if (act === 'google') { e.preventDefault(); googleIt(key); }
   else if (act === 'metime') { toggleMeTime(key); if (!t.closest('.sheet')) { if (ui.tab === 'metime') render(); else { renderTabs(); redrawCard(key); } } }
   else if (act === 'season') { const r = tapSeason(key, Number(t.dataset.n)); if (r === 'staged') { redrawCard(key); updateSweep(); } else if (r === 'moved' && !t.closest('.sheet') && ui.tab !== 'explore' && ui.tab !== 'metime' && ui.tab !== 'upcoming') render(); else { renderTabs(); redrawCard(key); } }
   else if (act === 'desc') { ui.openDesc.has(key) ? ui.openDesc.delete(key) : ui.openDesc.add(key); redrawCard(key); }
