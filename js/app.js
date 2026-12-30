@@ -11,7 +11,7 @@ import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
 
-export const VERSION = '1.3.0';
+export const VERSION = '1.3.1';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -255,7 +255,6 @@ export function cardHtml(it, opts = {}) {
   const genres = genreLabels(it).slice(0, 3).join(' · ');
   const origin = originLabel(it);
   const meta = [it.year, it.type === 'tv' ? 'Series' : 'Movie', origin].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('<span class="dot">·</span>');
-  const ended = it.type === 'tv' ? it.status === 'Ended' || it.status === 'Canceled' : !!it.list && it.list !== 'explore';
   const desc = it.overview ? `<div class="desc"><p class="${ui.openDesc.has(it.key) ? '' : 'clamp'}">${esc(it.overview)}</p>${it.overview.length > 110 ? `<button class="linkbtn" data-act="desc">${ui.openDesc.has(it.key) ? 'Less' : 'More'}</button>` : ''}</div>` : '';
   return `<article class="card${staged ? ' staged' : ''}" data-key="${esc(it.key)}"${staged ? ` style="--stage:${LISTS[staged].c}"` : ''}>
     <button class="poster" data-act="open" aria-label="Open ${esc(it.title)}">${posterHtml(it)}</button>
@@ -265,7 +264,7 @@ export function cardHtml(it, opts = {}) {
       <div class="meta">${meta}</div>
       ${genres ? `<div class="genres">${esc(genres)}</div>` : ''}
       ${badgesHtml(it, { match: m })}
-      <div class="row2">${thumbsHtml(it)}${ended && !it.ending ? `<a class="chk" href="${endingLink(it)}" target="_blank" rel="noopener">Check ending ${icon('ext')}</a>` : ''}${provHtml(it)}</div>
+      <div class="row2">${thumbsHtml(it)}<a class="chk" href="${endingLink(it)}" target="_blank" rel="noopener">Check ending ${icon('ext')}</a>${provHtml(it)}</div>
     </div>
     ${desc}
     ${pillsHtml(it)}
