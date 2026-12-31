@@ -347,3 +347,7 @@ body{padding-bottom:calc(84px + var(--safe-b))}
 .msg.new{border-color:var(--accent)}
 .msg small{color:var(--mute);font-size:12px}
 .msg p{margin:2px 0 0;font-size:14.5px;line-height:1.45}
+
+.gbtn{width:36px;height:34px;display:grid;place-items:center;border-radius:10px;background:var(--bg2);border:1px solid var(--line);flex:none}
+.gico{width:18px !important;height:18px !important}
+.dbtn.g{width:44px;padding:0;justify-content:center}

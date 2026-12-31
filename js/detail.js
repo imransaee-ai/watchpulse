@@ -1,6 +1,6 @@
 // Title details: where to watch, story, seasons, tags, links, similar titles.
 import * as T from './tmdb.js';
-import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, bellHtml, getSeasons, provNames, provHtml, ui, render, fromTmdb, cardHtml, observeCards, serviceLink } from './app.js';
+import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, bellHtml, gBtn, getSeasons, provNames, provHtml, ui, render, fromTmdb, cardHtml, observeCards, serviceLink } from './app.js';
 import { TAG_LABEL, themesOf, themeLabel } from './genres.js';
 import * as Gemini from './gemini.js';
 import { esc, fmtDay, debounce } from './util.js';
@@ -144,7 +144,7 @@ const view = {
           <div style="margin-top:6px">${badgesHtml(it, { match: m })}</div>
           ${why.length ? `<p class="hint" style="margin:6px 0 0">Matches what you like: ${esc(why.join(', '))}</p>` : ''}
         </div></div>
-      <div class="dacts">${thumbsHtml(it)}<a class="dbtn" data-act="google" data-key="${esc(it.key)}" href="${ending(it)}" target="_blank" rel="noopener">Google it</a>${it.trailer ? `<a class="dbtn hot" href="https://www.youtube.com/watch?v=${esc(it.trailer)}" target="_blank" rel="noopener">${icon('play')}Trailer</a>` : ''}${it.imdbRating == null ? `<a class="dbtn" href="${imdbUrl}" target="_blank" rel="noopener">IMDb</a>` : ''}${it.tmdb && it.tmdbRating == null ? `<a class="dbtn" href="https://www.themoviedb.org/${it.type}/${it.tmdb}" target="_blank" rel="noopener">TMDB</a>` : ''}${provHtml(it)}</div>
+      <div class="dacts">${thumbsHtml(it)}${gBtn(it, 'dbtn g')}${it.trailer ? `<a class="dbtn hot" href="https://www.youtube.com/watch?v=${esc(it.trailer)}" target="_blank" rel="noopener">${icon('play')}Trailer</a>` : ''}${it.imdbRating == null ? `<a class="dbtn" href="${imdbUrl}" target="_blank" rel="noopener">IMDb</a>` : ''}${it.tmdb && it.tmdbRating == null ? `<a class="dbtn" href="https://www.themoviedb.org/${it.type}/${it.tmdb}" target="_blank" rel="noopener">TMDB</a>` : ''}${provHtml(it)}</div>
       ${bellHtml(it, true) ? `<div class="dremind">${bellHtml(it, true)}${it.remindDone ? `<span class="hint">Season ${it.remindDone.s} finished on ${new Date(it.remindDone.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>` : ''}</div>` : ''}
       ${it.recs?.length ? `<section class="sec recs"><h3>More like this</h3><div class="row-scroll scroll">${it.recs.map((r) => `<button class="mini" data-x="rec" data-k="${esc(r.key)}"><span class="poster">${posterHtml(getItem(r.key) || r)}</span><span>${esc(r.title)}</span><span class="meta">${r.year || ''}${r.tmdbRating ? ' · ★ ' + r.tmdbRating.toFixed(1) : ''}</span></button>`).join('')}</div></section>` : ''}
       ${pillsHtml(it, 'dpills')}

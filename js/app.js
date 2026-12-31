@@ -15,7 +15,7 @@ import { openSearch } from './search.js';
 import { openRate, rateQueue } from './rate.js';
 import { openSheet, redrawIfOpen as redrawSheet, closeSheet } from './sheet.js';
 
-export const VERSION = '1.8.1';
+export const VERSION = '1.8.2';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -331,7 +331,7 @@ export function cardHtml(it, opts = {}) {
       <div class="meta">${meta}</div>
       ${genres ? `<div class="genres">${esc(genres)}</div>` : ''}
       ${badgesHtml(it, { match: m })}
-      <div class="row2">${thumbsHtml(it)}${bellHtml(it)}<a class="chk" data-act="google" href="${endingLink(it)}" target="_blank" rel="noopener">Google it ${icon('ext')}</a>${provHtml(it)}</div>
+      <div class="row2">${thumbsHtml(it)}${bellHtml(it)}${gBtn(it)}<a class="chk" data-act="google" href="${endingLink(it)}" target="_blank" rel="noopener">AI review ${icon('ext')}</a>${provHtml(it)}</div>
     </div>
     ${desc}
     ${seasonsHtml(it)}
@@ -453,6 +453,23 @@ export function reviewPrompt(it) {
   return it.type === 'tv'
     ? `Spoiler-free review of ${name}. Start with what it is: a few paragraphs on the premise, the scale of the world building, the central conflict and roughly what each season covers, with no major twists. Then, across all seasons: ending type (satisfying, open, cliffhanger or cancelled), are the main mysteries resolved, renewal status (confirmed vs rumour), each season's year and gaps, lead cast changes, quality by season, pacing and payoff, fit for a fan of ${TASTE}. Flag if dated. Verdict: Watch, Continue, Wait for next season or Avoid. End with a link to the official trailer.`
     : `Spoiler-free review of ${name}. Start with what it is: a few paragraphs on the premise, the scale of the world and the central conflict, with no major twists. Then: ending (satisfying or open), sequel status (confirmed vs rumour), release year and whether it feels dated, production quality, pacing and payoff, fit for a fan of ${TASTE}. Verdict: Watch or Avoid. End with a link to the official trailer.`;
+}
+// Plain Google search for the title. On Android it opens in the Google app
+// when that app is installed, and in the browser otherwise.
+export const searchQuery = (it) => `${it.title}${it.year ? ' ' + it.year : ''} ${it.type === 'tv' ? 'TV series' : 'movie'}`;
+export const googleSearchUrl = (it) => `https://www.google.com/search?q=${encodeURIComponent(searchQuery(it))}`;
+export const gBtn = (it, cls = 'gbtn') => `<a class="${cls}" data-act="gsearch" data-key="${esc(it.key)}" href="${googleSearchUrl(it)}" target="_blank" rel="noopener" aria-label="Search Google for ${esc(it.title)}" title="Google search">${G_ICON}</a>`;
+const G_ICON = '<svg class="gico" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" stroke="none" d="M22.5 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h5.9a5 5 0 01-2.2 3.3v2.7h3.6c2.1-1.9 3.2-4.8 3.2-8z"/><path fill="#34A853" stroke="none" d="M12 23c3 0 5.5-1 7.3-2.7l-3.6-2.7c-1 .7-2.2 1-3.7 1a6.5 6.5 0 01-6.1-4.5H2.2v2.8A11 11 0 0012 23z"/><path fill="#FBBC05" stroke="none" d="M5.9 14.1a6.5 6.5 0 010-4.2V7.1H2.2a11 11 0 000 9.8z"/><path fill="#EA4335" stroke="none" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 002.2 7.1l3.7 2.8A6.5 6.5 0 0112 5.4z"/></svg>';
+function gSearch(key) {
+  const it = getItem(key);
+  if (!it) return;
+  const url = googleSearchUrl(it);
+  if (/Android/i.test(navigator.userAgent)) {
+    const q = url.replace(/^https:\/\//, '');
+    location.href = `intent://${q}#Intent;scheme=https;package=com.google.android.googlequicksearchbox;S.browser_fallback_url=${encodeURIComponent(url)};end`;
+    return;
+  }
+  const w = window.open(url, '_blank'); if (w) { try { w.opener = null; } catch { /* ignore */ } } else location.href = url;
 }
 export const endingLink = (it) => `https://www.google.com/search?udm=50&q=${encodeURIComponent(reviewPrompt(it))}`;
 const AI_MODE = 'https://www.google.com/search?udm=50';
@@ -1036,6 +1053,7 @@ function onClick(e) {
     } else setList(key, l);
   }
   else if (act === 'google') { e.preventDefault(); googleIt(key); }
+  else if (act === 'gsearch') { e.preventDefault(); gSearch(key); }
   else if (act === 'metime') { toggleMeTime(key); if (!t.closest('.sheet')) { if (ui.tab !== 'explore' && ui.tab !== 'upcoming') render(); else { renderTabs(); redrawCard(key); } } }
   else if (act === 'me') { ui.me = !ui.me; ui.show = 60; for (const k in upCache) delete upCache[k]; render(); window.scrollTo(0, 0); toast(ui.me ? 'Showing your Me list' : 'Showing everything else'); }
   else if (act === 'season') { const r = tapSeason(key, Number(t.dataset.n)); if (r === 'staged') { redrawCard(key); updateSweep(); } else if (r === 'moved' && !t.closest('.sheet') && ui.tab !== 'explore' && ui.tab !== 'metime' && ui.tab !== 'upcoming') render(); else { renderTabs(); redrawCard(key); } }
