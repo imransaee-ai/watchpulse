@@ -1,6 +1,6 @@
 // Title details: where to watch, story, seasons, tags, links, similar titles.
 import * as T from './tmdb.js';
-import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, getSeasons, provNames, provHtml, ui, render, fromTmdb, cardHtml, observeCards, serviceLink } from './app.js';
+import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, bellHtml, getSeasons, provNames, provHtml, ui, render, fromTmdb, cardHtml, observeCards, serviceLink } from './app.js';
 import { TAG_LABEL, themesOf, themeLabel } from './genres.js';
 import * as Gemini from './gemini.js';
 import { esc, fmtDay, debounce } from './util.js';
@@ -109,13 +109,16 @@ let aiBusy = '';
 // The Gemini check in full: ending, verdict, status, next season and the note.
 function geminiSection(it) {
   const a = it.ai;
-  const btns = `<div class="row" style="margin-top:10px">${Gemini.hasKey() ? `<button class="btn small" data-x="aiAgain"${aiBusy ? ' disabled' : ''}>${aiBusy === it.key ? 'Checking…' : a ? 'Check again' : 'Check with Gemini'}</button>` : '<button class="btn small" data-x="aiKey">Add a Gemini key</button>'}<a class="btn small" data-act="google" data-key="${esc(it.key)}" href="${ending(it)}" target="_blank" rel="noopener">Google it for more</a></div>`;
-  if (!a) return `<section class="sec gem"><h3>Gemini check</h3><p class="hint">Not checked yet. Gemini tells you how it ends, whether it ends on a cliffhanger, news of a next season and a verdict, without spoilers.</p>${btns}</section>`;
+  const btns = `<div class="row" style="margin-top:10px">${Gemini.hasKey() ? `<button class="btn small" data-x="aiAgain"${aiBusy ? ' disabled' : ''}>${aiBusy === it.key ? 'Checking, about 10 seconds…' : it.aiFull ? 'Check again in detail' : 'Detailed check with Gemini'}</button>` : '<button class="btn small" data-x="aiKey">Add a Gemini key</button>'}<a class="btn small" data-act="google" data-key="${esc(it.key)}" href="${ending(it)}" target="_blank" rel="noopener">Google it for more</a></div>`;
+  if (!a) return `<section class="sec gem"><h3>Gemini check</h3><p class="hint">Not checked yet. The detailed check gives you what it is, season by season, how it ends, reception, things to know first and a verdict, all without spoilers.</p>${btns}</section>`;
+  const f = it.aiFull;
+  const para = (h, v) => (v && !/^(unknown|none)\.?$/i.test(v.trim()) ? `<h4 class="gh">${h}</h4><p class="overview">${esc(v)}</p>` : '');
+  const fullHtml = f ? `<div class="gfull">${para('What it is', f.premise)}${f.seasons?.length ? `<h4 class="gh">Season by season</h4><ul class="gseas">${f.seasons.map((x) => `<li><b>Season ${x.n}${x.year ? ` · ${esc(x.year)}` : ''}</b> ${esc(x.text)}</li>`).join('')}</ul>` : ''}${para('How it ends', f.ending)}${para('Reception', f.reception)}${para('Pacing and quality', f.pacing)}${para('Good to know', f.cautions)}${f.similar?.length ? `<h4 class="gh">If you like it, try</h4><p class="overview">${esc(f.similar.join(', '))}</p>` : ''}${para('Why this verdict', f.why)}<p class="hint">${f.search ? 'Gemini searched Google for this.' : 'From what Gemini knows, without a Google search, so very recent news may be missing.'}</p></div>` : '<p class="hint" style="margin-top:8px">This came from Check all. Press the detailed check for the full write-up.</p>';
   const tile = (label, v, tone) => `<div class="gt ${tone || ''}"><small>${label}</small><b>${esc(v || 'Unknown')}</b></div>`;
   const when = new Date(a.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   return `<section class="sec gem"><h3>Gemini check <small>${esc(when)}${a.model ? ' · ' + esc(a.model.replace('gemini-', '')) : ''}</small></h3>
     <div class="gtiles">${tile(it.type === 'tv' ? 'How it ends' : 'Ending', cap(a.ending), AI_TONE[a.ending])}${tile('Verdict', cap(a.verdict), AI_TONE[a.verdict])}${tile('Status', cap(a.status))}${tile('Next season', a.next)}</div>
-    ${a.note ? `<p class="overview" style="margin-top:10px">${esc(a.note)}</p>` : ''}${btns}</section>`;
+    ${a.note ? `<p class="overview" style="margin-top:10px">${esc(a.note)}</p>` : ''}${fullHtml}${btns}</section>`;
 }
 
 const view = {
@@ -142,6 +145,7 @@ const view = {
           ${why.length ? `<p class="hint" style="margin:6px 0 0">Matches what you like: ${esc(why.join(', '))}</p>` : ''}
         </div></div>
       <div class="dacts">${thumbsHtml(it)}<a class="dbtn" data-act="google" data-key="${esc(it.key)}" href="${ending(it)}" target="_blank" rel="noopener">Google it</a>${it.trailer ? `<a class="dbtn hot" href="https://www.youtube.com/watch?v=${esc(it.trailer)}" target="_blank" rel="noopener">${icon('play')}Trailer</a>` : ''}${it.imdbRating == null ? `<a class="dbtn" href="${imdbUrl}" target="_blank" rel="noopener">IMDb</a>` : ''}${it.tmdb && it.tmdbRating == null ? `<a class="dbtn" href="https://www.themoviedb.org/${it.type}/${it.tmdb}" target="_blank" rel="noopener">TMDB</a>` : ''}${provHtml(it)}</div>
+      ${bellHtml(it, true) ? `<div class="dremind">${bellHtml(it, true)}${it.remindDone ? `<span class="hint">Season ${it.remindDone.s} finished on ${new Date(it.remindDone.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>` : ''}</div>` : ''}
       ${it.recs?.length ? `<section class="sec recs"><h3>More like this</h3><div class="row-scroll scroll">${it.recs.map((r) => `<button class="mini" data-x="rec" data-k="${esc(r.key)}"><span class="poster">${posterHtml(getItem(r.key) || r)}</span><span>${esc(r.title)}</span><span class="meta">${r.year || ''}${r.tmdbRating ? ' · ★ ' + r.tmdbRating.toFixed(1) : ''}</span></button>`).join('')}</div></section>` : ''}
       ${pillsHtml(it, 'dpills')}
       <section class="sec"><h3>Story</h3>${it.overview ? `<p class="overview${more ? '' : ' clamp'}">${esc(it.overview)}</p>${it.overview.length > 240 ? `<button class="linkbtn" data-x="more">${more ? 'Show less' : 'Read more'}</button>` : ''}` : '<p class="hint">No summary yet.</p>'}</section>
@@ -164,10 +168,10 @@ const view = {
     else if (a === 'aiKey') import('./settings.js').then((m) => m.openSettings('gemini'));
     else if (a === 'aiAgain' && !aiBusy) {
       aiBusy = it.key; redrawIfOpen('detail');
-      Gemini.check(it).then((r) => {
-        it.ai = r;
+      Gemini.checkFull(it).then(({ short: r, full }) => {
+        it.ai = r; it.aiFull = full;
         if (r.ending && (!it.ending || it.endingSrc === 'ai')) { it.ending = r.ending; it.endingSrc = 'ai'; }
-        touch(it); toast('Gemini check updated');
+        touch(it); toast('Detailed Gemini check ready');
       }).catch((e) => toast(e.message || 'Gemini could not answer')).finally(() => { aiBusy = ''; redrawIfOpen('detail'); });
     }
     else if (a === 'tagF') {

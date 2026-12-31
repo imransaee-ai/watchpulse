@@ -15,7 +15,7 @@ import { openSearch } from './search.js';
 import { openRate, rateQueue } from './rate.js';
 import { openSheet, redrawIfOpen as redrawSheet, closeSheet } from './sheet.js';
 
-export const VERSION = '1.7.1';
+export const VERSION = '1.8.0';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -44,6 +44,7 @@ export const ICONS = {
   later: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
   ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>',
+  bell: '<path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 003.4 0"/>',
   heart: '<path d="M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 000-7.8z"/>',
   meh: '<circle cx="12" cy="12" r="9"/><path d="M8 14.5h8M9 9.5h.01M15 9.5h.01"/>',
   lists: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
@@ -159,6 +160,7 @@ export const VERDICT = { watch: 'Verdict: Watch', continue: 'Verdict: Continue',
 // Next season or episode, from TMDB.
 export function nextBadge(it) {
   if (it.type !== 'tv') return '';
+  if (it.remindDone && now() - it.remindDone.at < 30 * 864e5) return `Season ${it.remindDone.s} finished`;
   const n = it.nextEp;
   if (n?.date) { const d = parseDay(n.date); if (d && d >= new Date(new Date().toDateString())) return n.e === 1 ? `Season ${n.s} on ${fmtDay(n.date, { day: 'numeric', month: 'short', year: 'numeric' })}` : `New episodes till ${fmtDay(n.date, { day: 'numeric', month: 'short' })}+`; }
   if (it.status === 'Returning Series' && it.checkedAt) return 'Renewed, no date yet';
@@ -329,13 +331,63 @@ export function cardHtml(it, opts = {}) {
       <div class="meta">${meta}</div>
       ${genres ? `<div class="genres">${esc(genres)}</div>` : ''}
       ${badgesHtml(it, { match: m })}
-      <div class="row2">${thumbsHtml(it)}<a class="chk" data-act="google" href="${endingLink(it)}" target="_blank" rel="noopener">Google it ${icon('ext')}</a>${provHtml(it)}</div>
+      <div class="row2">${thumbsHtml(it)}${bellHtml(it)}<a class="chk" data-act="google" href="${endingLink(it)}" target="_blank" rel="noopener">Google it ${icon('ext')}</a>${provHtml(it)}</div>
     </div>
     ${desc}
     ${seasonsHtml(it)}
     ${pillsHtml(it)}
     ${staged ? `<button class="go1" data-act="go1" aria-label="Move this one now">${icon('arrow')}</button>` : ''}
   </article>`;
+}
+
+// Season reminder: when the season that is airing (or announced) has all its
+// episodes out, the title moves to Watch Next and a note shows on opening.
+export function remindTarget(it) {
+  if (it.type !== 'tv' || it.status === 'Ended' || it.status === 'Canceled') return 0;
+  if (it.nextEp?.s) return it.nextEp.s;
+  const last = Math.max(0, ...(it.seasons || []).map((s) => s.n));
+  if (it.status === 'Returning Series' || it.status === 'In Production' || it.status === 'Planned') return last + 1;
+  return 0;
+}
+export function bellHtml(it, big = false) {
+  const n = it.remindS || remindTarget(it);
+  if (!n) return '';
+  const on = !!it.remindS;
+  const l = on ? `Reminder on: Season ${n} finishing` : `Remind me when Season ${n} finishes`;
+  return big ? `<button class="dbtn bell${on ? ' on' : ''}" data-act="remind" data-key="${esc(it.key)}" aria-pressed="${on}">${icon('bell')}${on ? `Reminder on for Season ${n}` : `Remind me when Season ${n} ends`}</button>`
+    : `<button class="th bell" data-act="remind" data-key="${esc(it.key)}" aria-pressed="${on}" aria-label="${l}" title="${l}">${icon('bell')}</button>`;
+}
+function toggleRemind(key) {
+  const it = getItem(key);
+  if (!it) return;
+  if (it.remindS) { it.remindS = undefined; toast('Season reminder off'); }
+  else { const n = remindTarget(it); if (!n) return; it.remindS = n; it.remindDone = undefined; if (!it.list || it.list === 'explore') { it.list = 'later'; it.listAt = now(); it.staged = null; delete it.pool; } toast(`I'll move it to Watch Next when Season ${n} has all its episodes out`); }
+  touch(it);
+}
+const remindBusy = new Set();
+export async function checkReminders(force = false) {
+  if (!T.hasKey()) return;
+  const due = live().filter((i) => i.remindS && i.tmdb && !remindBusy.has(i.key) && (force || !i.remindAt || now() - i.remindAt > 6 * 3600e3));
+  const done = [];
+  for (const it of due) {
+    remindBusy.add(it.key);
+    try {
+      applyDetails(it, await T.details('tv', it.tmdb, true));
+      it.remindAt = now();
+      const s = it.remindS;
+      const eps = (it.seasons || []).find((x) => x.n === s)?.eps || 0;
+      const l = it.lastEp;
+      const stillAiring = it.nextEp && it.nextEp.s === s;
+      const finished = !stillAiring && l && (l.s > s || (l.s === s && (eps ? l.e >= eps : !it.nextEp)));
+      if (finished) {
+        it.remindS = undefined; it.remindDone = { s, at: now() };
+        if (it.list !== 'watching') { it.list = 'next'; it.listAt = now(); it.staged = null; delete it.pool; }
+        it.updatedAt = now(); done.push(`${it.title} season ${s}`);
+      }
+    } catch { /* try again later */ } finally { remindBusy.delete(it.key); }
+    await sleep(200);
+  }
+  if (done.length) { changed(true); render(); toast(done.length === 1 ? `${done[0]} has finished. It's in Watch Next.` : `${done.length} seasons have finished: ${done.join(', ')}. They're in Watch Next.`); }
 }
 
 export function thumbsHtml(it) {
@@ -348,6 +400,7 @@ export function vote(key, v) {
   const it = getItem(key);
   if (!it) return;
   it.vote = it.vote === v ? undefined : v;
+  if (it.vote === 1) for (const k of [...autoTried]) if (k.includes(':loved:')) autoTried.delete(k); // new seed: look again
   if (!it.list) it.list = 'explore';
   touch(it);
   toast(it.vote === 1 ? 'Loved: more like this' : it.vote === -1 ? 'Got it: less like this' : it.vote === 'ok' ? 'OK: noted as seen, no effect on picks' : 'Rating cleared');
@@ -610,7 +663,7 @@ function renderList() {
 }
 
 // ---------- Explore ----------
-const exploreChips = () => [['foryou', 'For you'], ['new', 'New this year'], ['toprated', 'Top rated'], ['trending', 'Trending'], ...THEMES.map((t) => [t.id, t.label])];
+const exploreChips = () => [['foryou', 'For you'], ['loved', 'Because you loved'], ['new', 'New this year'], ['toprated', 'Top rated'], ['trending', 'Trending'], ...THEMES.map((t) => [t.id, t.label])];
 const poolKey = () => `${ui.mode}:${ui.theme}:${S.prefs.exploreOrigin || ''}:${ui.mode === 'tv' && S.prefs.exploreDone ? 'done' : ''}`;
 
 function renderExplore() {
@@ -623,17 +676,19 @@ function renderExplore() {
   let body;
   if (!T.hasKey()) {
     body = `<div class="empty"><h3>Add your TMDB key to fill Explore</h3><p>Explore, posters, search and streaming availability come from TMDB. Your key stays on this device.</p><div class="row"><button class="btn primary" data-act="settings" data-sec="tmdb">Add TMDB key</button><button class="btn" data-act="settings" data-sec="import">Import IMDb lists</button></div></div>`;
+  } else if (!items.length && ui.theme === 'loved' && !lovedSeeds(ui.mode).length) {
+    body = `<div class="empty"><h3>Mark a few titles Loved first</h3><p>Tap the heart on titles you loved, or use Rate what you watched. This row then fills with titles like them.</p><div class="row"><button class="btn primary" data-act="rate">${icon('heart')}Rate what you watched</button></div></div>`;
   } else if (!items.length) {
     body = exploreBusy ? '<p class="loading">Finding titles for you…</p>' : `<div class="empty"><h3>No new picks here</h3><p>Try another chip, or allow more services in Settings.</p><div class="row"><button class="btn" data-act="refill">${icon('refresh')}Try again</button></div></div>`;
   } else {
     const hero = top ? `<section class="hero">${S.prefs.showPosters !== false ? `<img src="${esc(T.poster(top.backdrop, 'w1280'))}" alt="" onerror="this.remove()">` : ''}<div class="in"><div class="kick">${matchScore(top, profile)}% match · ${esc(genreLabels(top).slice(0, 2).join(', '))}${top.lang && top.lang !== 'en' ? ' · ' + esc(langName(top.lang)) : ''}</div><h2>${esc(top.title)}</h2><p>${esc(top.overview || '')}</p><div class="row"><button class="btn primary" data-act="open" data-key="${esc(top.key)}">Details</button><button class="btn" data-act="pill" data-list="next" data-key="${esc(top.key)}">${icon('next')}Watch next</button></div></div></section>` : '';
-    body = hero + `<p class="hint">Tap a button on each card to sort it, then move them all at once. ${S.prefs.onlyMyServices && S.prefs.services.length ? 'Showing titles on your services in ' + esc(S.prefs.region) + '.' : ''}</p><div class="grid">${items.map((i) => cardHtml(i)).join('')}</div><div class="more"><button class="btn" data-act="newpicks">${icon('refresh')}New picks</button></div>`;
+    body = hero + `<p class="hint">Tap a button on each card to sort it, then move them all at once. ${S.prefs.onlyMyServices && S.prefs.services.length ? 'Showing titles on your services in ' + esc(S.prefs.region) + '.' : ''}</p><div class="grid">${items.map((i) => cardHtml(i, i.because ? { when: `Because you loved ${i.because}` } : {})).join('')}</div><div class="more"><button class="btn" data-act="newpicks">${icon('refresh')}New picks</button></div>`;
   }
   main().innerHTML = chips + sweep + body;
   // Fetch more automatically only once per filter until something new arrives,
   // so a filter with few results can't keep refetching and freeze the app.
   const pk = poolKey();
-  if (T.hasKey() && items.filter((i) => !i.staged).length < 18 && !exploreBusy && !autoTried.has(pk)) { autoTried.add(pk); refill(); }
+  if (T.hasKey() && items.filter((i) => !i.staged).length < 18 && !exploreBusy && !autoTried.has(pk) && !(ui.theme === 'loved' && !lovedSeeds(ui.mode).length)) refill(false, true);
 }
 
 function cursorAll() { try { return JSON.parse(lsGet('wp.cursor', '{}')) || {}; } catch { return {}; } }
@@ -671,10 +726,12 @@ async function exploreQuery(mode, theme) {
 
 let exploreBusy = false;
 const autoTried = new Set();
-export async function refill(advance = false) {
+export async function refill(advance = false, auto = false) {
   if (exploreBusy || !T.hasKey()) return;
   exploreBusy = true;
   const mode = ui.mode, theme = ui.theme, pk = poolKey();
+  if (auto) autoTried.add(pk);
+  if (theme === 'loved') { try { await fillLoved(mode, pk, advance); } catch (e) { toast(e.message || 'Explore could not load.'); } finally { exploreBusy = false; if (ui.tab === 'explore' && ui.mode === mode && ui.theme === theme) render(); } return; }
   try {
     const q = theme === 'trending' ? { trending: 1 } : await exploreQuery(mode, theme);
     if (!q) { toast('That theme is not available right now.'); return; }
@@ -706,6 +763,44 @@ export async function refill(advance = false) {
   } catch (e) { toast(e.message || 'Explore could not load.'); }
   finally { exploreBusy = false; if (ui.tab === 'explore' && ui.mode === mode && ui.theme === theme) render(); }
 }
+// Because you loved: TMDB's recommendations for the titles you marked Loved
+// (or rated 8+ on IMDb), ranked by how many of them point to the same title.
+export const lovedSeeds = (mode) => live(mode).filter((i) => i.tmdb && (i.vote === 1 || (i.vote == null && i.list === 'watched' && i.myRating >= 8))).sort((a, b) => (b.vote === 1) - (a.vote === 1) || (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 25);
+async function fillLoved(mode, pk, advance) {
+  const seeds = lovedSeeds(mode);
+  if (!seeds.length) return;
+  const all = cursorAll();
+  const cur = all[pk] && all[pk].sig === 'loved' ? all[pk] : { sig: 'loved', page: 0, total: 3 };
+  if (cur.page >= cur.total && !advance) return;
+  cur.page = Math.min(cur.page + 1, cur.total);
+  const cand = new Map();
+  for (const sd of seeds) {
+    try {
+      const r = await T.get(`/${mode}/${sd.tmdb}/recommendations`, { page: cur.page }, 7 * 24 * 3600e3);
+      for (const res of r.results || []) {
+        const c = cand.get(res.id) || { res, n: 0, from: [] };
+        c.n++; if (c.from.length < 2) c.from.push(sd.title);
+        cand.set(res.id, c);
+      }
+    } catch (e) { if (e.status === 401) throw e; }
+  }
+  let added = 0;
+  for (const c of [...cand.values()].sort((a, b) => b.n - a.n || (b.res.vote_average || 0) - (a.res.vote_average || 0))) {
+    if (added >= 30) break;
+    const it = fromTmdb(c.res, mode);
+    if ((c.res.vote_count || 0) < 30) continue;
+    const ex = S.items[it.key];
+    const because = c.from.join(' and ');
+    if (ex && !ex.deleted && ex.list !== 'explore') continue;
+    if (ex && !ex.deleted) { ex.pool = pk; ex.because = because; continue; }
+    S.items[it.key] = { ...it, list: 'explore', pool: pk, because, addedAt: now() };
+    added++;
+  }
+  all[pk] = cur; lsSet('wp.cursor', JSON.stringify(all));
+  if (added) autoTried.delete(pk);
+  changed(false);
+}
+
 function normEq(a, b) { return (a.title || '').toLowerCase() === (b.title || '').toLowerCase() && (!a.year || !b.year || Math.abs(a.year - b.year) <= 1); }
 
 function updateSweep() {
@@ -808,6 +903,7 @@ export function applyDetails(it, d) {
   if (it.type === 'tv') {
     it.seasons = (d.seasons || []).filter((s) => s.season_number > 0).map((s) => ({ n: s.season_number, eps: s.episode_count, air: s.air_date, name: s.name }));
     it.lastAir = d.last_air_date || it.lastAir;
+    it.lastEp = d.last_episode_to_air ? { date: d.last_episode_to_air.air_date, s: d.last_episode_to_air.season_number, e: d.last_episode_to_air.episode_number } : null;
     it.nextEp = d.next_episode_to_air ? { date: d.next_episode_to_air.air_date, s: d.next_episode_to_air.season_number, e: d.next_episode_to_air.episode_number } : null;
     it.runtime = (d.episode_run_time || [])[0] || it.runtime;
   } else it.runtime = d.runtime || it.runtime;
@@ -939,6 +1035,7 @@ function onClick(e) {
   }
   else if (act === 'checkList') openCheck(t.dataset.v);
   else if (act === 'rate') openRate(t.dataset.v || 'watched');
+  else if (act === 'remind') { toggleRemind(key); if (!t.closest('.sheet')) redrawCard(key); else redrawSheet(); renderTabs(); }
   else if (act === 'openFilters') openSheet(filterView);
   else if (act === 'settings') openSettings(t.dataset.sec);
 }
@@ -1037,6 +1134,7 @@ async function boot() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { saveState(S); } else if (syncState().on) syncNow(false); });
   window.addEventListener('pagehide', () => saveState(S));
   await ensureServices();
+  setTimeout(() => checkReminders(), 2500);
   snapshot(S);
   setTimeout(enrichSaved, 4000);
   if (ui.tab === 'explore') render();

@@ -146,3 +146,66 @@ export async function diagnose(onLine) {
   else onLine('Skipped: Google search is off. It is not part of Google\'s free tier.');
   await step('full check of Dark (2017)', async () => { const r = await check({ title: 'Dark', year: 2017, type: 'tv' }); return `${r.model}: ending ${r.ending || 'unknown'}, verdict ${r.verdict || 'none'}`; });
 }
+
+// Detailed check for one title, along the lines of your Google it review:
+// what it is, season by season, how it ends, reception, cautions and a verdict.
+function fullPrompt(it, search) {
+  const kind = it.type === 'tv' ? 'TV series' : 'movie';
+  const name = `"${it.title}"${it.year ? ` (${it.year})` : ''}`;
+  return `${search ? 'Using current web information' : 'Using what you know'}, write a spoiler-free review of the ${kind} ${name} for a viewer who likes mystery, sci-fi, supernatural, time travel, parallel worlds, conspiracies, survival and big reveals, and who only starts series once they are complete. Answer with JSON only, no other text:
+{"status":"ended|cancelled|returning|in production|unknown",
+"ending":"satisfying|open|cliffhanger|rushed|unknown",
+"next_season":"confirmed news only, a few words, or 'none announced'",
+"verdict":"watch|continue|wait|avoid",
+"note":"one sentence on how it ends and whether it is worth starting",
+"premise":"2 to 4 sentences: what it is, the world and the central conflict, no twists",
+${it.type === 'tv' ? '"seasons":[{"n":1,"year":"2017","text":"one spoiler-free line on what this season covers and its quality"}],\n' : ''}"ending_detail":"2 or 3 spoiler-free sentences: are the main mysteries resolved, does it pay off${it.type === 'tv' ? ', is there a cliffhanger or a cancellation' : ''}",
+"reception":"critics and audience in one or two sentences, with IMDb or Rotten Tomatoes scores if you know them",
+"pacing":"one sentence on pacing, slow stretches and production quality",
+"cautions":"anything to know first: dated, cast changes, heavy violence, a weak season; or 'none'",
+"similar":["up to 4 similar titles"],
+"why":"one or two sentences explaining the verdict for this viewer"}
+If you are not sure of a fact, say so or use "unknown" rather than guessing.`;
+}
+export async function checkFull(it) {
+  if (!key) return null;
+  const search = useSearch();
+  return withModels(async (model) => {
+    const base = { contents: [{ parts: [{ text: fullPrompt(it, search) }] }], generationConfig: { temperature: 0.3 } };
+    const plain = { ...base, generationConfig: { ...base.generationConfig, responseMimeType: 'application/json' } };
+    let j, r = null, tool = search, netTries = 0;
+    for (let attempt = 0; attempt < 5 && !r; attempt++) {
+      try {
+        j = await call(model, tool ? { ...base, tools: [{ google_search: {} }] } : plain);
+        const t = answerText(j).replace(/```(?:json)?/gi, '').trim();
+        const m = t.match(/\{[\s\S]*\}/);
+        try { r = m ? JSON.parse(m[0]) : null; } catch { r = parse(j); }
+        if (!r) { if (!tool) break; tool = false; }
+      } catch (e) {
+        if ((e.code === 'limit' || e.code === 'bad') && tool) { tool = false; continue; }
+        if (e.code === 'net' && netTries < 2) { netTries++; await sleep(netTries === 1 ? 15000 : 30000); continue; }
+        throw e;
+      }
+    }
+    if (!r) throw new GeminiError(why(j), 'parse');
+    const s = (v) => String(v || '').toLowerCase().trim();
+    const txt = (v, n = 600) => String(v || '').slice(0, n);
+    return {
+      short: {
+        status: s(r.status).slice(0, 20),
+        ending: ENDINGS.has(s(r.ending)) ? s(r.ending) : '',
+        next: txt(r.next_season, 80),
+        verdict: VERDICTS.has(s(r.verdict)) ? s(r.verdict) : '',
+        note: txt(r.note, 220),
+        model, at: Date.now(),
+      },
+      full: {
+        premise: txt(r.premise, 900),
+        seasons: Array.isArray(r.seasons) ? r.seasons.slice(0, 30).map((x) => ({ n: Number(x.n) || 0, year: txt(x.year, 12), text: txt(x.text, 240) })).filter((x) => x.n) : [],
+        ending: txt(r.ending_detail, 600), reception: txt(r.reception, 400), pacing: txt(r.pacing, 300),
+        cautions: txt(r.cautions, 300), similar: Array.isArray(r.similar) ? r.similar.slice(0, 4).map((x) => txt(x, 60)) : [],
+        why: txt(r.why, 400), model, search, at: Date.now(),
+      },
+    };
+  });
+}
