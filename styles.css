@@ -317,3 +317,15 @@ body{padding-bottom:calc(84px + var(--safe-b))}
 .fpbtns .primary{flex:1}
 .toast{transform:translate(-50%,calc(100% + 140px));pointer-events:none}
 .toast.on{transform:translate(-50%,0);pointer-events:auto}
+
+/* rate one at a time */
+.ratebtn{border-color:#a3375a;color:#ff8fb1}
+.rscope{margin:0 0 10px;width:max-content;max-width:100%}
+.rleft{margin:0 0 8px}
+.rcard{display:flex;gap:14px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px}
+.rposter{width:110px;flex:none;position:relative;align-self:flex-start}
+.rinfo h3{margin:0 0 4px;font-size:20px}
+.rask{margin:16px 0 8px;font-size:15px}
+.rbig{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:6px}
+.rb{min-height:56px;border-radius:14px;font-weight:800;font-size:15px;border:1px solid var(--line);background:var(--bg2)}
+.rb.love{color:#ff8fb1;border-color:#a3375a}.rb.ok{color:#5fe0cc;border-color:#2a8a7c}.rb.no{color:#ff9aab;border-color:#7a2c3c}

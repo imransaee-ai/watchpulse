@@ -9,7 +9,7 @@ const el = () => document.getElementById('sheet');
 
 export function openSheet(view, { push = false } = {}) {
   const d = el();
-  if (push && current && d.open) stack.push(current); else if (!push) stack.length = 0;
+  if (push && current && d.open) stack.push({ v: current, s: current.save?.(), y: d.querySelector('.wrap')?.scrollTop || 0 }); else if (!push) stack.length = 0;
   current = view;
   draw();
   if (!d.open) { try { d.showModal(); } catch { d.setAttribute('open', ''); } }
@@ -34,7 +34,7 @@ function setup() {
     if (e.target === d) { closeSheet(); return; }
     const x = e.target.closest('[data-x]');
     if (x?.dataset.x === 'close') { closeSheet(); return; }
-    if (x?.dataset.x === 'back') { current = stack.pop(); draw(); return; }
+    if (x?.dataset.x === 'back') { const e = stack.pop(); current = e.v; e.v.restore?.(e.s); draw(); const w = d.querySelector('.wrap'); if (w) w.scrollTop = e.y; return; }
     current?.onClick?.(e, x);
     // Global actions (moving a title) re-draw the sheet after they run.
     if (e.target.closest('[data-act="pill"],[data-act="metime"],[data-act="vote"]')) setTimeout(() => redrawIfOpen(), 0);

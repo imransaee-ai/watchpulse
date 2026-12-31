@@ -12,9 +12,10 @@ import * as Sync from './sync.js';
 import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
+import { openRate, rateQueue } from './rate.js';
 import { openSheet, redrawIfOpen as redrawSheet, closeSheet } from './sheet.js';
 
-export const VERSION = '1.7.0';
+export const VERSION = '1.7.1';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -583,6 +584,7 @@ function renderTools() {
   const lists = SECTIONS.lists.map((l) => `<button class="tool" data-act="checkList" data-v="${l}"><span class="ti" style="color:${LISTS[l].c}">${icon(LISTS[l].icon)}</span><span><b>Check ${esc(LISTS[l].label)}</b><small>${counts[l] || 0} ${ui.mode === 'tv' ? 'series' : 'movies'}</small></span></button>`).join('');
   main().innerHTML = `<div class="toolsp">
     <h2>Check a list</h2><p class="hint">Refreshes status and next-season dates from TMDB, and asks Gemini how each title ends.</p><div class="tgrid">${lists}</div>
+    <h2>Teach Match</h2><div class="tgrid"><button class="tool" data-act="rate" data-v="watched"><span class="ti" style="color:#ff8fb1">${icon('heart')}</span><span><b>Rate what you watched</b><small>${rateQueue('watched').length} not rated yet</small></span></button><button class="tool" data-act="rate" data-v="later"><span class="ti" style="color:var(--later)">${icon('later')}</span><span><b>Sort Watch Later</b><small>One title at a time</small></span></button></div>
     <h2>Import</h2><div class="tgrid">${tile('settings', 'netflix', 'play', 'Netflix history', 'Your viewing history file')}${tile('settings', 'import', 'lists', 'IMDb lists', 'Ratings, watchlist, lists')}${tile('settings', 'bulk', 'later', 'Paste a list', 'From an article or notes')}${tile('settings', 'iptv', 'watching', 'IPTV playlist', 'Only the title names are kept')}</div>
     <h2>Keys and services</h2><div class="tgrid">${tile('settings', 'tmdb', 'explore', 'TMDB key', T.hasKey() ? 'Saved' : 'Needed')}${tile('settings', 'omdb', 'watched', 'IMDb ratings', Omdb.hasKey?.() ? 'Saved' : 'Optional')}${tile('settings', 'gemini', 'meh', 'Ending check', Gemini.hasKey() ? 'Gemini key saved' : 'Optional')}${tile('settings', 'explore', 'filter', 'My services', '')}</div>
     <h2>Backup and sync</h2><div class="tgrid">${tile('settings', 'backup', 'archived', 'Backup', 'Save a copy of your lists')}${tile('settings', 'sync', 'refresh', 'Sync', 'Phone and laptop')}${tile('settings', '', 'tools', 'All settings', `Version ${VERSION}`)}</div>
@@ -616,7 +618,7 @@ function renderExplore() {
   const items = pool.sort((a, b) => matchScore(b, profile) - matchScore(a, profile));
   const stagedN = live().filter((i) => i.list === 'explore' && i.staged).length;
   const top = items.find((i) => !i.staged && i.backdrop);
-  const chips = `<div class="toolbar"><select class="field" id="exOrigin" aria-label="Where it is from">${EXPLORE_ORIGINS.map(([v, l]) => `<option value="${v}"${(S.prefs.exploreOrigin || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>${ui.mode === 'tv' ? `<button class="chip" data-act="exDone" aria-pressed="${!!S.prefs.exploreDone}">Completed only</button>` : ''}<div class="chips scroll">${exploreChips().map(([id, l]) => `<button class="chip" data-act="theme" data-theme="${id}" aria-pressed="${ui.theme === id}">${esc(l)}</button>`).join('')}</div></div>`;
+  const chips = `<div class="toolbar"><select class="field" id="exOrigin" aria-label="Where it is from">${EXPLORE_ORIGINS.map(([v, l]) => `<option value="${v}"${(S.prefs.exploreOrigin || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>${ui.mode === 'tv' ? `<button class="chip" data-act="exDone" aria-pressed="${!!S.prefs.exploreDone}">Completed only</button>` : ''}${rateQueue('watched').length ? `<button class="btn ratebtn" data-act="rate">${icon('heart')}Rate ${rateQueue('watched').length} watched</button>` : ''}<div class="chips scroll">${exploreChips().map(([id, l]) => `<button class="chip" data-act="theme" data-theme="${id}" aria-pressed="${ui.theme === id}">${esc(l)}</button>`).join('')}</div></div>`;
   const sweep = stagedN ? `<div class="sweep"><button class="btn primary" data-act="sweep">Move categorized (${stagedN}) ${icon('arrow')}</button></div>` : '';
   let body;
   if (!T.hasKey()) {
@@ -936,6 +938,7 @@ function onClick(e) {
     ui.show = 60; render(); window.scrollTo(0, 0);
   }
   else if (act === 'checkList') openCheck(t.dataset.v);
+  else if (act === 'rate') openRate(t.dataset.v || 'watched');
   else if (act === 'openFilters') openSheet(filterView);
   else if (act === 'settings') openSettings(t.dataset.sec);
 }

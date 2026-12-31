@@ -8,6 +8,7 @@ import { openSheet, redrawIfOpen, isOpen, closeSheet } from './sheet.js';
 
 let key = null;
 let more = false;
+let stash = null;
 const castCache = new Map();
 
 // Tags on a title that is not in any list yet: keep it, out of sight.
@@ -19,6 +20,7 @@ function ensureSaved(it) {
 export function openDetail(k, push = isOpen('detail') || isOpen('search') || isOpen('person')) {
   const it = getItem(k);
   if (!it) return;
+  if (push && isOpen('detail')) stash = { key, more }; // what Back returns to
   key = k; more = false;
   openSheet(view, { push });
   load(it);
@@ -118,6 +120,8 @@ function geminiSection(it) {
 
 const view = {
   id: 'detail',
+  save: () => { const s = stash || { key, more }; stash = null; return s; },
+  restore: (s) => { key = s.key; more = s.more; },
   title: () => getItem(key)?.title || 'Title',
   html() {
     const it = getItem(key);
@@ -137,7 +141,7 @@ const view = {
           <div style="margin-top:6px">${badgesHtml(it, { match: m })}</div>
           ${why.length ? `<p class="hint" style="margin:6px 0 0">Matches what you like: ${esc(why.join(', '))}</p>` : ''}
         </div></div>
-      <div class="dacts">${thumbsHtml(it)}<a class="dbtn" data-act="google" data-key="${esc(it.key)}" href="${ending(it)}" target="_blank" rel="noopener">Google it</a>${it.trailer ? `<a class="dbtn hot" href="https://www.youtube.com/watch?v=${esc(it.trailer)}" target="_blank" rel="noopener">${icon('play')}Trailer</a>` : ''}<a class="dbtn" href="${imdbUrl}" target="_blank" rel="noopener">IMDb</a>${it.tmdb ? `<a class="dbtn" href="https://www.themoviedb.org/${it.type}/${it.tmdb}" target="_blank" rel="noopener">TMDB</a>` : ''}</div>
+      <div class="dacts">${thumbsHtml(it)}<a class="dbtn" data-act="google" data-key="${esc(it.key)}" href="${ending(it)}" target="_blank" rel="noopener">Google it</a>${it.trailer ? `<a class="dbtn hot" href="https://www.youtube.com/watch?v=${esc(it.trailer)}" target="_blank" rel="noopener">${icon('play')}Trailer</a>` : ''}${it.imdbRating == null ? `<a class="dbtn" href="${imdbUrl}" target="_blank" rel="noopener">IMDb</a>` : ''}${it.tmdb && it.tmdbRating == null ? `<a class="dbtn" href="https://www.themoviedb.org/${it.type}/${it.tmdb}" target="_blank" rel="noopener">TMDB</a>` : ''}${provHtml(it)}</div>
       ${it.recs?.length ? `<section class="sec recs"><h3>More like this</h3><div class="row-scroll scroll">${it.recs.map((r) => `<button class="mini" data-x="rec" data-k="${esc(r.key)}"><span class="poster">${posterHtml(getItem(r.key) || r)}</span><span>${esc(r.title)}</span><span class="meta">${r.year || ''}${r.tmdbRating ? ' · ★ ' + r.tmdbRating.toFixed(1) : ''}</span></button>`).join('')}</div></section>` : ''}
       ${pillsHtml(it, 'dpills')}
       <section class="sec"><h3>Story</h3>${it.overview ? `<p class="overview${more ? '' : ' clamp'}">${esc(it.overview)}</p>${it.overview.length > 240 ? `<button class="linkbtn" data-x="more">${more ? 'Show less' : 'Read more'}</button>` : ''}` : '<p class="hint">No summary yet.</p>'}</section>
@@ -282,6 +286,8 @@ async function openPerson(id, name) {
 
 const personView = {
   id: 'person',
+  save: () => pState,
+  restore: (s) => { pState = s; },
   title: () => pState.name || 'Cast',
   html() {
     if (pState.busy) return '<p class="loading">Loading their series and movies…</p>';
