@@ -338,3 +338,12 @@ body{padding-bottom:calc(84px + var(--safe-b))}
 .gh{margin:14px 0 4px;font-size:14px;font-weight:800}
 .gseas{margin:4px 0 0;padding-inline-start:18px;font-size:14.5px;line-height:1.5;color:#c9d2de}
 .gseas li{margin:4px 0}
+
+.inboxbtn{position:relative}
+.ibadge{position:absolute;top:4px;right:2px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--accent);color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center}
+.ibadge[hidden]{display:none}
+.inbox{display:flex;flex-direction:column;gap:8px}
+.msg{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+.msg.new{border-color:var(--accent)}
+.msg small{color:var(--mute);font-size:12px}
+.msg p{margin:2px 0 0;font-size:14.5px;line-height:1.45}

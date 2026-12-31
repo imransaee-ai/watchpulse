@@ -3,7 +3,7 @@
 // and a verdict. Each title remembers when it was checked.
 import * as T from './tmdb.js';
 import * as Gemini from './gemini.js';
-import { S, ui, live, inScope, applyDetails, changed, render, toast, LISTS, fillImdb } from './app.js';
+import { S, ui, live, inScope, applyDetails, changed, render, toast, LISTS, fillImdb, notify } from './app.js';
 import { esc, now, sleep } from './util.js';
 import { openSheet, redrawIfOpen, isOpen, closeSheet } from './sheet.js';
 import { saveState, lsGet, lsSet } from './store.js';
@@ -83,6 +83,7 @@ async function run() {
   st.msg = `Checked ${res.total}: TMDB refreshed ${res.tmdbOk}${aiPart}. ${res.changed} with something new.`;
   st.lastAt = now(); st.lastAi = st.useAi && Gemini.hasKey();
   try { const all = JSON.parse(lsGet('wp.lastCheck', '{}') || '{}'); all[`${st.mode}:${st.list}`] = { res, msg: st.msg, at: st.lastAt, ai: st.lastAi }; lsSet('wp.lastCheck', JSON.stringify(all)); } catch { /* storage full */ }
+  notify(`Check ${LISTS[st.list]?.label || 'list'}: ${st.msg}${res.aiStop ? ' Gemini stopped: ' + res.aiStop : ''}`, '', 'check');
   ui.table = true;
   render();
   if (!isOpen('check')) toast(st.msg + (res.fails.length ? ' Open Check all to see what failed.' : ''));

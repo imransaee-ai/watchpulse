@@ -15,7 +15,7 @@ import { openSearch } from './search.js';
 import { openRate, rateQueue } from './rate.js';
 import { openSheet, redrawIfOpen as redrawSheet, closeSheet } from './sheet.js';
 
-export const VERSION = '1.8.0';
+export const VERSION = '1.8.1';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -383,11 +383,50 @@ export async function checkReminders(force = false) {
         it.remindS = undefined; it.remindDone = { s, at: now() };
         if (it.list !== 'watching') { it.list = 'next'; it.listAt = now(); it.staged = null; delete it.pool; }
         it.updatedAt = now(); done.push(`${it.title} season ${s}`);
+        notify(`Season ${s} of ${it.title} has all its episodes out. ${it.list === 'watching' ? 'It stays in Watching.' : 'I moved it to Watch Next.'}`, it.key, 'season');
       }
     } catch { /* try again later */ } finally { remindBusy.delete(it.key); }
     await sleep(200);
   }
   if (done.length) { changed(true); render(); toast(done.length === 1 ? `${done[0]} has finished. It's in Watch Next.` : `${done.length} seasons have finished: ${done.join(', ')}. They're in Watch Next.`); }
+}
+
+// Messages: season reminders and Check all results stay here until you clear them.
+// Kept on this device only.
+function inbox() { try { return JSON.parse(lsGet('wp.inbox', '[]')) || []; } catch { return []; } }
+function saveInbox(list) { lsSet('wp.inbox', JSON.stringify(list.slice(0, 100))); inboxBadge(); }
+export function notify(text, key = '', kind = '') {
+  const list = inbox();
+  list.unshift({ id: now().toString(36) + Math.random().toString(36).slice(2, 6), at: now(), text: String(text).slice(0, 300), key, kind, read: false });
+  saveInbox(list);
+}
+function inboxBadge() {
+  const n = inbox().filter((m) => !m.read).length;
+  const b = $('#ibadge');
+  if (b) { b.hidden = !n; b.textContent = n > 9 ? '9+' : String(n); }
+  const btn = document.querySelector('.inboxbtn');
+  if (btn) btn.setAttribute('aria-label', n ? `Messages, ${n} new` : 'Messages');
+}
+let inboxFresh = new Set();
+const inboxView = {
+  id: 'inbox',
+  title: () => 'Messages',
+  html() {
+    const list = inbox();
+    if (!list.length) return '<div class="empty"><h3>No messages yet</h3><p>Season reminders and Check all results show up here, so you can read them later.</p></div>';
+    const when = (t) => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return `<div class="inbox">${list.map((m) => `<div class="msg${inboxFresh.has(m.id) ? ' new' : ''}"><div><small>${esc(when(m.at))}${inboxFresh.has(m.id) ? ' · new' : ''}</small><p>${esc(m.text)}</p></div>${m.key && getItem(m.key) ? `<button class="btn small" data-x="iopen" data-k="${esc(m.key)}">Open</button>` : ''}</div>`).join('')}</div><div class="row" style="margin-top:14px"><button class="btn" data-x="iclear">Clear all messages</button></div>`;
+  },
+  onClick(e, x) {
+    if (x?.dataset.x === 'iopen') openDetail(x.dataset.k, true);
+    else if (x?.dataset.x === 'iclear') { saveInbox([]); redrawSheet('inbox'); }
+  },
+};
+function openInbox() {
+  const list = inbox();
+  inboxFresh = new Set(list.filter((m) => !m.read).map((m) => m.id));
+  saveInbox(list.map((m) => ({ ...m, read: true })));
+  openSheet(inboxView);
 }
 
 export function thumbsHtml(it) {
@@ -1035,6 +1074,7 @@ function onClick(e) {
   }
   else if (act === 'checkList') openCheck(t.dataset.v);
   else if (act === 'rate') openRate(t.dataset.v || 'watched');
+  else if (act === 'inbox') openInbox();
   else if (act === 'remind') { toggleRemind(key); if (!t.closest('.sheet')) redrawCard(key); else redrawSheet(); renderTabs(); }
   else if (act === 'openFilters') openSheet(filterView);
   else if (act === 'settings') openSettings(t.dataset.sec);
@@ -1135,6 +1175,8 @@ async function boot() {
   window.addEventListener('pagehide', () => saveState(S));
   await ensureServices();
   setTimeout(() => checkReminders(), 2500);
+  inboxBadge();
+  { const n = inbox().filter((m) => !m.read).length; if (n) setTimeout(() => toast(`${n} new ${n === 1 ? 'message' : 'messages'}. Tap the bell at the top to read ${n === 1 ? 'it' : 'them'}.`), 1500); }
   snapshot(S);
   setTimeout(enrichSaved, 4000);
   if (ui.tab === 'explore') render();
