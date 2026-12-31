@@ -2,6 +2,7 @@
 import * as T from './tmdb.js';
 import { S, getItem, temp, applyDetails, changed, touch, setList, removeItem, pillsHtml, posterHtml, badgesHtml, AUDIO, icon, scoreOf, whyOf, rekey, toast, fillImdb, genreLabels, originLabel, endingLink, thumbsHtml, getSeasons, provNames, provHtml, ui, render, fromTmdb, cardHtml, observeCards, serviceLink } from './app.js';
 import { TAG_LABEL, themesOf, themeLabel } from './genres.js';
+import * as Gemini from './gemini.js';
 import { esc, fmtDay, debounce } from './util.js';
 import { openSheet, redrawIfOpen, isOpen, closeSheet } from './sheet.js';
 
@@ -91,6 +92,30 @@ function tagsSection(it) {
   return `<section class="sec"><h3>Tags</h3><div class="chips wrap">${g.map((x) => chip('genre', x, x)).join('')}${th.map((t) => chip('theme', t, themeLabel(t))).join('')}</div><p class="hint" style="margin-top:6px">Tap a tag to filter this tab by it.</p></section>`;
 }
 
+// Seasons, episodes and status in one line at the top.
+function topLine(it) {
+  if (it.type !== 'tv') return '';
+  const list = getSeasons(it);
+  const eps = list.reduce((a, x) => a + (x.eps || 0), 0);
+  const st = it.status === 'Ended' ? 'Completed' : it.status === 'Canceled' ? 'Cancelled' : it.status === 'Returning Series' ? 'Ongoing' : '';
+  return [list.length ? `${list.length} ${list.length === 1 ? 'season' : 'seasons'}` : '', eps ? `${eps} episodes` : '', st].filter(Boolean).join(' · ');
+}
+
+const AI_TONE = { satisfying: 'ok', watch: 'ok', continue: 'ok', open: 'mid', wait: 'mid', cliffhanger: 'no', rushed: 'no', avoid: 'no' };
+const cap = (x) => (x ? x[0].toUpperCase() + x.slice(1) : '');
+let aiBusy = '';
+// The Gemini check in full: ending, verdict, status, next season and the note.
+function geminiSection(it) {
+  const a = it.ai;
+  const btns = `<div class="row" style="margin-top:10px">${Gemini.hasKey() ? `<button class="btn small" data-x="aiAgain"${aiBusy ? ' disabled' : ''}>${aiBusy === it.key ? 'Checking…' : a ? 'Check again' : 'Check with Gemini'}</button>` : '<button class="btn small" data-x="aiKey">Add a Gemini key</button>'}<a class="btn small" data-act="google" data-key="${esc(it.key)}" href="${ending(it)}" target="_blank" rel="noopener">Google it for more</a></div>`;
+  if (!a) return `<section class="sec gem"><h3>Gemini check</h3><p class="hint">Not checked yet. Gemini tells you how it ends, whether it ends on a cliffhanger, news of a next season and a verdict, without spoilers.</p>${btns}</section>`;
+  const tile = (label, v, tone) => `<div class="gt ${tone || ''}"><small>${label}</small><b>${esc(v || 'Unknown')}</b></div>`;
+  const when = new Date(a.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return `<section class="sec gem"><h3>Gemini check <small>${esc(when)}${a.model ? ' · ' + esc(a.model.replace('gemini-', '')) : ''}</small></h3>
+    <div class="gtiles">${tile(it.type === 'tv' ? 'How it ends' : 'Ending', cap(a.ending), AI_TONE[a.ending])}${tile('Verdict', cap(a.verdict), AI_TONE[a.verdict])}${tile('Status', cap(a.status))}${tile('Next season', a.next)}</div>
+    ${a.note ? `<p class="overview" style="margin-top:10px">${esc(a.note)}</p>` : ''}${btns}</section>`;
+}
+
 const view = {
   id: 'detail',
   title: () => getItem(key)?.title || 'Title',
@@ -107,23 +132,23 @@ const view = {
       <div class="dtop"><div class="poster">${posterHtml(it, 'w342')}</div>
         <div><h1>${esc(it.title)}</h1>
           <div class="meta">${[it.year, it.type === 'tv' ? 'Series' : 'Movie', originLabel(it), rt].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('<span class="dot">·</span>')}</div>
+          ${topLine(it) ? `<div class="dseas">${esc(topLine(it))}</div>` : ''}
           ${genres ? `<div class="genres">${esc(genres)}</div>` : ''}
           <div style="margin-top:6px">${badgesHtml(it, { match: m })}</div>
-          <div class="row2" style="margin-top:6px">${thumbsHtml(it)}<a class="chk" data-act="google" data-key="${esc(it.key)}" href="${ending(it)}" target="_blank" rel="noopener">Google it ${icon('ext')}</a>${provHtml(it)}</div>
           ${why.length ? `<p class="hint" style="margin:6px 0 0">Matches what you like: ${esc(why.join(', '))}</p>` : ''}
         </div></div>
+      <div class="dacts">${thumbsHtml(it)}<a class="dbtn" data-act="google" data-key="${esc(it.key)}" href="${ending(it)}" target="_blank" rel="noopener">Google it</a>${it.trailer ? `<a class="dbtn hot" href="https://www.youtube.com/watch?v=${esc(it.trailer)}" target="_blank" rel="noopener">${icon('play')}Trailer</a>` : ''}<a class="dbtn" href="${imdbUrl}" target="_blank" rel="noopener">IMDb</a>${it.tmdb ? `<a class="dbtn" href="https://www.themoviedb.org/${it.type}/${it.tmdb}" target="_blank" rel="noopener">TMDB</a>` : ''}</div>
+      ${it.recs?.length ? `<section class="sec recs"><h3>More like this</h3><div class="row-scroll scroll">${it.recs.map((r) => `<button class="mini" data-x="rec" data-k="${esc(r.key)}"><span class="poster">${posterHtml(getItem(r.key) || r)}</span><span>${esc(r.title)}</span><span class="meta">${r.year || ''}${r.tmdbRating ? ' · ★ ' + r.tmdbRating.toFixed(1) : ''}</span></button>`).join('')}</div></section>` : ''}
       ${pillsHtml(it, 'dpills')}
-      ${tagsSection(it)}
-      ${provSection(it)}
       <section class="sec"><h3>Story</h3>${it.overview ? `<p class="overview${more ? '' : ' clamp'}">${esc(it.overview)}</p>${it.overview.length > 240 ? `<button class="linkbtn" data-x="more">${more ? 'Show less' : 'Read more'}</button>` : ''}` : '<p class="hint">No summary yet.</p>'}</section>
       ${seasonsSection(it)}
-      ${it.ai ? `<section class="sec"><h3>Gemini check · ${esc(new Date(it.ai.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))}</h3><p class="overview">${esc(it.ai.note || '')}</p><p class="hint" style="margin-top:6px">${[it.ai.status && 'Status: ' + it.ai.status, it.ai.next && 'Next season: ' + it.ai.next, it.ai.ending && 'Ending: ' + it.ai.ending, it.ai.verdict && 'Verdict: ' + it.ai.verdict].filter(Boolean).map(esc).join(' · ')}</p></section>` : ''}
+      ${geminiSection(it)}
+      ${provSection(it)}
+      ${tagsSection(it)}
       <section class="sec"><h3>Audio</h3>${segHtml('audio', [['', 'Not checked'], ['hindi', AUDIO.hindi], ['hindisubs', AUDIO.hindisubs], ['original', AUDIO.original]], it.audio)}</section>
       <section class="sec"><h3>${it.type === 'tv' ? 'How it ends' : 'Ending'}</h3>${segHtml('ending', [['', 'Unknown'], ['satisfying', 'Satisfying'], ['open', 'Open ending'], ['cliffhanger', 'Cliffhanger'], ['rushed', 'Rushed or bad']], it.ending)}<p class="hint" style="margin-top:8px"><a href="${ending(it)}" data-act="google" data-key="${esc(it.key)}" target="_blank" rel="noopener">Google it: spoiler-free review and verdict</a></p></section>
       <section class="sec"><h3>Note</h3><textarea class="field" id="dNote" rows="3" placeholder="For example: season 2 is weaker">${esc(it.note || '')}</textarea></section>
-      <section class="sec"><h3>Links</h3><div class="links">${it.trailer ? `<a class="btn" href="https://www.youtube.com/watch?v=${esc(it.trailer)}" target="_blank" rel="noopener">${icon('play')}Trailer</a>` : ''}<a class="btn" href="${imdbUrl}" target="_blank" rel="noopener">IMDb</a>${it.tmdb ? `<a class="btn" href="https://www.themoviedb.org/${it.type}/${it.tmdb}" target="_blank" rel="noopener">TMDB</a>` : ''}</div></section>
       ${castHtml(it)}
-      ${it.recs?.length ? `<section class="sec"><h3>More like this</h3><div class="row-scroll scroll">${it.recs.map((r) => `<button class="mini" data-x="rec" data-k="${esc(r.key)}"><span class="poster">${posterHtml(getItem(r.key) || r)}</span><span>${esc(r.title)}</span><span class="meta">${r.year || ''}${r.tmdbRating ? ' · ★ ' + r.tmdbRating.toFixed(1) : ''}</span></button>`).join('')}</div></section>` : ''}
       ${S.items[it.key] && !S.items[it.key].deleted ? `<div class="sec"><button class="btn" data-x="remove">Remove from WatchPulse</button></div>` : ''}`;
   },
   onClick(e, x) {
@@ -132,6 +157,15 @@ const view = {
     if (!it) return;
     const a = x.dataset.x;
     if (a === 'more') { more = !more; redrawIfOpen('detail'); }
+    else if (a === 'aiKey') import('./settings.js').then((m) => m.openSettings('gemini'));
+    else if (a === 'aiAgain' && !aiBusy) {
+      aiBusy = it.key; redrawIfOpen('detail');
+      Gemini.check(it).then((r) => {
+        it.ai = r;
+        if (r.ending && (!it.ending || it.endingSrc === 'ai')) { it.ending = r.ending; it.endingSrc = 'ai'; }
+        touch(it); toast('Gemini check updated');
+      }).catch((e) => toast(e.message || 'Gemini could not answer')).finally(() => { aiBusy = ''; redrawIfOpen('detail'); });
+    }
     else if (a === 'tagF') {
       const v = x.dataset.v;
       if (x.dataset.kind === 'theme') { if (ui.tab === 'explore') ui.theme = v; else ui.themeF = v; }

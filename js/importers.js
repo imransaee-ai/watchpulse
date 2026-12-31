@@ -174,3 +174,54 @@ export function makeIptvMatcher(names) {
     return false;
   };
 }
+
+// ---------- Netflix viewing history ----------
+// The file Netflix gives from Account > Profile > Watch history > Download all:
+// a CSV with Title,Date. Episodes read "Show: Season 2: Episode name".
+// Returns one line per series (with the seasons seen) or movie, newest first.
+function csvRows(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  const s = String(text || '').replace(/^\uFEFF/, '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && s[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((x) => x.trim()));
+}
+const SEASON_RE = /^(?:season|series|part|volume|vol\.?|book|chapter|collection)\s*(\d+)\b/i;
+export function parseNetflix(text) {
+  const rows = csvRows(text);
+  if (!rows.length) return [];
+  const head = rows[0].map((h) => h.trim().toLowerCase());
+  const ti = head.indexOf('title'), di = head.indexOf('date');
+  const body = ti >= 0 ? rows.slice(1) : rows;
+  const T = ti >= 0 ? ti : 0, D = di >= 0 ? di : 1;
+  const entries = body.map((r) => ({ t: (r[T] || '').trim(), d: (r[D] || '').trim() })).filter((e) => e.t);
+  const prefixCount = new Map();
+  for (const e of entries) { const p = e.t.split(': ')[0]; prefixCount.set(p, (prefixCount.get(p) || 0) + 1); }
+  const shows = new Map(), movies = new Map();
+  for (const e of entries) {
+    const parts = e.t.split(': ');
+    const isShow = parts.length >= 3 || (parts.length === 2 && prefixCount.get(parts[0]) >= 2) || (parts.length === 1 && prefixCount.get(parts[0]) >= 3);
+    if (isShow) {
+      const name = parts[0];
+      const s = shows.get(name) || { title: name, seasons: new Set(), eps: 0, date: e.d };
+      s.eps++;
+      if (parts.length >= 3) {
+        const m = parts[1].match(SEASON_RE) || parts[1].match(/\b(\d{1,2})$/);
+        if (m) s.seasons.add(Number(m[1]));
+        else if (/limited series|miniseries|mini-series/i.test(parts[1]) || parts.length === 3) s.seasons.add(1);
+      }
+      shows.set(name, s);
+    } else if (!movies.has(e.t)) movies.set(e.t, { title: e.t, date: e.d });
+  }
+  const out = [];
+  for (const s of shows.values()) out.push({ title: s.title, kind: 'tv', list: 'watched', seasons: [...s.seasons].filter((n) => n > 0 && n < 60).sort((a, b) => a - b), note: '', eps: s.eps, date: s.date });
+  for (const m of movies.values()) out.push({ title: m.title, kind: 'movie', list: 'watched', note: '', date: m.date });
+  return out;
+}

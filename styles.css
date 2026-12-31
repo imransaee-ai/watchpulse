@@ -259,3 +259,61 @@ body.me-on .tabs button[aria-selected=true]{border-color:var(--metime)}
 
 .box.diag p{margin:4px 0;font-size:13.5px;word-break:break-word}
 .box.diag p.err{color:var(--pass)}
+
+/* 1.7: one-row status buttons (Watching, Watched, Me | Not for me | Next, Later, Archive) */
+.srow{display:flex !important;align-items:center;gap:4px;border-top:1px solid var(--line);padding-top:10px}
+.dpills.srow{margin-top:14px;border-top:0;padding-top:0}
+.sb{flex:1 1 0;height:44px;border-radius:11px;background:#141b27;border:1px solid var(--line);display:grid;place-items:center;color:var(--c)}
+.sb svg{width:20px;height:20px}
+.sb:hover{border-color:var(--c)}
+.sb[aria-pressed=true]{background:var(--c);border-color:var(--c);color:#0c1016}
+.sdiv{flex:none;width:1px;height:28px;background:var(--line);margin:0 2px}
+.card>.srow{grid-column:1/-1}
+/* three ratings */
+.th[data-v="1"][aria-pressed=true]{background:#3a1826;border-color:#a3375a;color:#ff8fb1}
+.th[data-v="ok"][aria-pressed=true]{background:#10302c;border-color:#2a8a7c;color:#5fe0cc}
+/* title view */
+.dseas{margin-top:6px;font-size:14.5px;font-weight:750;color:var(--teal)}
+.dacts{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:14px}
+.dbtn{height:38px;padding:0 12px;border-radius:10px;background:var(--bg2);border:1px solid var(--line);display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:700;text-decoration:none;color:#7fbfff}
+.dbtn svg{width:15px;height:15px}
+.dbtn.hot{background:var(--accent);border-color:var(--accent);color:#fff}
+.recs{margin-top:14px}
+.gem{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}
+.gem h3 small{font-weight:500;color:var(--mute);font-size:12.5px;margin-inline-start:6px}
+.gtiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.gt{padding:10px 12px;border-radius:12px;background:var(--bg2)}
+.gt small{display:block;font-size:12px;color:var(--mute)}
+.gt b{font-size:15.5px}
+.gt.ok{background:#12301f}.gt.ok b{color:#6fe09a}
+.gt.mid{background:#13263f}.gt.mid b{color:#7fbfff}
+.gt.no{background:#3a1820}.gt.no b{color:#ff8a9c}
+/* bottom bar */
+body{padding-bottom:calc(84px + var(--safe-b))}
+.bnav{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:color-mix(in srgb,var(--bg2) 94%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);padding-bottom:var(--safe-b)}
+.bnav button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 0 10px;font-size:12.5px;font-weight:600;color:var(--mute);min-height:60px}
+.bnav button span{width:58px;height:30px;border-radius:999px;display:grid;place-items:center}
+.bnav button svg{width:22px;height:22px}
+.bnav button[aria-current=page]{color:var(--ink);font-weight:750}
+.bnav button[aria-current=page] span{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--accent)}
+.toast{bottom:calc(92px + var(--safe-b))}
+/* tools page */
+.toolsp h2{font-size:17px;margin:22px 0 6px}
+.toolsp h2:first-child{margin-top:4px}
+.tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:8px;margin-top:8px}
+.tool{display:flex;align-items:center;gap:12px;text-align:start;padding:12px;border-radius:14px;background:var(--panel);border:1px solid var(--line);min-height:60px}
+.tool:hover{border-color:var(--mute)}
+.ti{width:40px;height:40px;flex:none;border-radius:11px;background:var(--bg2);display:grid;place-items:center}
+.tool b{display:block;font-size:15px}
+.tool small{display:block;color:var(--mute);font-size:12.5px}
+/* filters */
+.fon{margin-top:8px}
+.chip.on{background:#2a1620;border-color:var(--accent);color:#ff9aab}
+.fbtn-on{border-color:var(--accent) !important}
+.fc{background:var(--accent);color:#fff;border-radius:999px;padding:0 7px;font-size:12px;font-weight:800}
+.fpanel .fh{margin:14px 0 8px;font-size:13px;color:var(--mute);font-weight:700}
+.fpanel .fh:first-child{margin-top:0}
+.fpbtns{position:sticky;bottom:0;background:var(--bg);padding:12px 0;margin-top:16px;border-top:1px solid var(--line)}
+.fpbtns .primary{flex:1}
+.toast{transform:translate(-50%,calc(100% + 140px));pointer-events:none}
+.toast.on{transform:translate(-50%,0);pointer-events:auto}

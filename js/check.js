@@ -11,11 +11,11 @@ import { saveState, lsGet, lsSet } from './store.js';
 const st = { list: 'later', mode: 'tv', onlyOld: true, useAi: true, running: false, stop: false, done: 0, total: 0, phase: '', msg: '', aiErr: '', res: null };
 const WEEK = 7 * 864e5;
 
-export function openCheck() {
+export function openCheck(list) {
   if (!st.running) {
-    Object.assign(st, { list: ui.tab, mode: ui.mode, msg: '', aiErr: '', res: null, useAi: Gemini.hasKey() });
+    Object.assign(st, { list: list || ui.tab, mode: ui.mode, msg: '', aiErr: '', res: null, useAi: Gemini.hasKey() });
     // Show the last saved result for this list until a new check runs.
-    try { const last = JSON.parse(lsGet('wp.lastCheck', '{}') || '{}')[`${ui.mode}:${ui.tab}`]; if (last) Object.assign(st, { res: last.res, msg: last.msg, lastAt: last.at, lastAi: last.ai }); } catch { /* none */ }
+    try { const last = JSON.parse(lsGet('wp.lastCheck', '{}') || '{}')[`${ui.mode}:${st.list}`]; if (last) Object.assign(st, { res: last.res, msg: last.msg, lastAt: last.at, lastAi: last.ai }); } catch { /* none */ }
   }
   openSheet(view);
 }

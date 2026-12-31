@@ -6,12 +6,12 @@ import * as Gemini from './gemini.js';
 import { S, live, render, changed, savePrefs, toast, rekey, fromTmdb, ensureServices, syncNow, syncState, loadIptv, LISTS, VERSION } from './app.js';
 import { lsGet, lsSet, kvSet, compactState, mergeInto, listSnapshots, getSnapshot, saveState } from './store.js';
 import { esc, now, localDate } from './util.js';
-import { parseImdbCSV, parseBulkList, parseIptv } from './importers.js';
+import { parseImdbCSV, parseBulkList, parseIptv, parseNetflix } from './importers.js';
 import { openSheet, redrawIfOpen } from './sheet.js';
 
 const st = { geminiMsg: '', omdbMsg: '', bkMsg: '', tmdb: '', tmdbMsg: '', gh: '', ghMsg: '', imp: '', impKind: 'auto', impPrev: null, impMsg: '', bulk: '', bulkTarget: 'headings', bulkType: 'auto', rows: null, bulkMsg: '', iptv: '', iptvMsg: '', restore: '', restoreMsg: '', prog: null, provs: null, snaps: [], confirm: '' };
 const REGIONS = [['SA', 'Saudi Arabia'], ['AE', 'United Arab Emirates'], ['KW', 'Kuwait'], ['QA', 'Qatar'], ['BH', 'Bahrain'], ['EG', 'Egypt'], ['IN', 'India'], ['GB', 'United Kingdom'], ['US', 'United States']];
-const NAV = [['tmdb', 'TMDB key'], ['omdb', 'IMDb ratings'], ['gemini', 'Ending check'], ['explore', 'Services'], ['sync', 'Sync'], ['import', 'IMDb import'], ['bulk', 'Paste a list'], ['iptv', 'IPTV'], ['backup', 'Backup']];
+const NAV = [['tmdb', 'TMDB key'], ['omdb', 'IMDb ratings'], ['gemini', 'Ending check'], ['explore', 'Services'], ['sync', 'Sync'], ['import', 'IMDb import'], ['netflix', 'Netflix history'], ['bulk', 'Paste a list'], ['iptv', 'IPTV'], ['backup', 'Backup']];
 
 export async function openSettings(sec) {
   openSheet(view);
@@ -103,6 +103,18 @@ const view = {
         ${unresolved ? `<p class="hint">${unresolved} imported titles are not linked to TMDB yet.</p><div class="row"><button class="btn small" data-x="resolve"${T.hasKey() ? '' : ' disabled'}>Link them now</button></div>` : ''}
       </div>
 
+      <h2 id="set-netflix">Netflix viewing history</h2>
+      <p>Netflix lets you download everything you've watched as a file. It's only on the Netflix website, which works in your phone's browser.</p>
+      <ol><li>Open <a href="https://www.netflix.com/account" target="_blank" rel="noopener">netflix.com/account</a> and sign in.</li><li>Open Profiles, pick your profile, then Watch history (Viewing activity).</li><li>Press Show more until the list ends, then Download all. The file is called NetflixViewingHistory.csv.</li><li>Choose that file below.</li></ol>
+      <div class="box">
+        <input class="field" type="file" id="nfFile" accept=".csv,text/csv" aria-label="Netflix viewing history file"${T.hasKey() ? '' : ' disabled'}>
+        <p class="hint">Series go to Watched with the seasons you watched ticked; movies go to Watched. Titles already in your lists keep their list and only gain the seasons you watched. You can skip any title before adding.</p>
+        ${T.hasKey() ? '' : '<p class="hint">Matching titles needs your TMDB key.</p>'}
+        ${st.prog?.kind === 'netflix' ? prog() : ''}
+        ${st.rows && st.rowsKind === 'netflix' ? reviewHtml() : ''}
+        ${msg(st.nfMsg)}
+      </div>
+
       <h2 id="set-bulk">Paste a list</h2>
       <p>Paste titles from an article or your own notes, one per line. Numbers and bullets are ignored. Headings such as "## Watched" or "Watch Later:" send the titles under them to that list, and text after a dash becomes a note.</p>
       <div class="box">
@@ -114,7 +126,7 @@ const view = {
         </div>
         ${T.hasKey() ? '' : '<p class="hint">Matching titles needs your TMDB key.</p>'}
         ${st.prog?.kind === 'bulk' ? prog() : ''}
-        ${st.rows ? reviewHtml() : ''}
+        ${st.rows && st.rowsKind !== 'netflix' ? reviewHtml() : ''}
         ${msg(st.bulkMsg)}
       </div>
 
@@ -156,7 +168,7 @@ const view = {
     else if (t.id === 'impKind') st.impKind = t.value;
     else if (t.id === 'bulkTarget') st.bulkTarget = t.value;
     else if (t.id === 'bulkType') st.bulkType = t.value;
-    else if (t.id === 'impFile' || t.id === 'iptvFile' || t.id === 'restoreFile') readFile(t);
+    else if (t.id === 'impFile' || t.id === 'iptvFile' || t.id === 'restoreFile' || t.id === 'nfFile') readFile(t);
   },
   onInput(e) {
     const t = e.target;
@@ -178,6 +190,7 @@ function readFile(input) {
     const text = String(r.result || '');
     if (input.id === 'impFile') { st.imp = text; st.impPrev = null; checkImport(); }
     else if (input.id === 'iptvFile') { readIptv(text, f.name); }
+    else if (input.id === 'nfFile') { netflixFind(text); }
     else { st.restore = text.length > 200000 ? '' : text; st.restoreText = text; restore(text); }
   };
   r.onerror = () => toast('Could not read that file.');
@@ -261,10 +274,20 @@ function reviewHtml() {
   return `<div class="review">${st.rows.map((r, i) => {
     const m = r.pick;
     const where = r.existing ? ` · already in ${LISTS[r.existing.list]?.label || 'your lists'}` : '';
-    return `<div class="rv${r.use && m ? '' : ' skip'}">${m && m.poster ? `<img src="${esc(T.poster(m.poster, 'w92'))}" alt="" loading="lazy">` : '<span class="ph2"></span>'}<div><b>${esc(m ? m.title : r.line.title)}</b><small>${m ? `${m.year || ''} · ${m.type === 'tv' ? 'Series' : 'Movie'}${m.tmdbRating ? ' · ★ ' + m.tmdbRating.toFixed(1) : ''} · ${esc(targetLabel(r.line.list))}${where}` : 'No match found'}</small><small>From: ${esc(r.line.title)}${r.line.year ? ' (' + r.line.year + ')' : ''}${r.line.note ? ' · note: ' + esc(r.line.note) : ''}</small></div><div style="display:flex;flex-direction:column;gap:4px">${m ? `<button class="btn small" data-x="rvUse" data-i="${i}">${r.use ? 'Skip' : 'Use'}</button>` : ''}${r.alts.length > 1 ? `<button class="btn small" data-x="rvAlt" data-i="${i}">Other match</button>` : ''}</div></div>`;
+    return `<div class="rv${r.use && m ? '' : ' skip'}">${m && m.poster ? `<img src="${esc(T.poster(m.poster, 'w92'))}" alt="" loading="lazy">` : '<span class="ph2"></span>'}<div><b>${esc(m ? m.title : r.line.title)}</b><small>${m ? `${m.year || ''} · ${m.type === 'tv' ? 'Series' : 'Movie'}${m.tmdbRating ? ' · ★ ' + m.tmdbRating.toFixed(1) : ''} · ${esc(targetLabel(r.line.list))}${where}` : 'No match found'}</small><small>From: ${esc(r.line.title)}${r.line.seasons?.length ? ' · seasons ' + r.line.seasons.join(', ') : ''}${r.line.year ? ' (' + r.line.year + ')' : ''}${r.line.note ? ' · note: ' + esc(r.line.note) : ''}</small></div><div style="display:flex;flex-direction:column;gap:4px">${m ? `<button class="btn small" data-x="rvUse" data-i="${i}">${r.use ? 'Skip' : 'Use'}</button>` : ''}${r.alts.length > 1 ? `<button class="btn small" data-x="rvAlt" data-i="${i}">Other match</button>` : ''}</div></div>`;
   }).join('')}</div><div class="row"><button class="btn primary" data-x="bulkAdd"${use ? '' : ' disabled'}>Add ${use} titles</button><button class="btn" data-x="bulkCancel">Cancel</button></div>`;
 }
 const targetLabel = (l) => (l === 'discussed' ? 'Discussed before' : LISTS[l]?.label || l);
+
+async function netflixFind(text) {
+  const lines = parseNetflix(text);
+  if (!lines.length) { st.nfMsg = '!No titles found. Choose the NetflixViewingHistory.csv file that Netflix gives you.'; redraw(); return; }
+  if (lines.length > 1500) { st.nfMsg = '!That file has more than 1,500 titles. Ask me to raise the limit.'; redraw(); return; }
+  st.nfMsg = '';
+  await findRows(lines, 'netflix');
+  if (st.rows) { const nm = lines.filter((l) => l.kind === 'movie').length; st.nfMsg = `Found ${lines.filter((l) => l.kind === 'tv').length} series and ${nm} ${nm === 1 ? 'movie' : 'movies'} in your history. Check the matches, then press Add.`; }
+  redraw();
+}
 
 async function bulkFind() {
   const fallback = st.bulkTarget === 'headings' ? 'explore' : st.bulkTarget;
@@ -272,8 +295,13 @@ async function bulkFind() {
   if (st.bulkTarget !== 'headings') lines = lines.map((l) => ({ ...l, list: st.bulkTarget }));
   if (!lines.length) { st.bulkMsg = '!No titles found in the text.'; redraw(); return; }
   if (lines.length > 400) { st.bulkMsg = '!Paste at most 400 titles at a time.'; redraw(); return; }
-  st.bulkMsg = ''; st.rows = null;
-  st.prog = { kind: 'bulk', label: 'Matching:', done: 0, total: lines.length };
+  st.bulkMsg = '';
+  await findRows(lines, 'bulk');
+}
+
+async function findRows(lines, kind) {
+  st.rows = null; st.rowsKind = kind;
+  st.prog = { kind, label: 'Matching:', done: 0, total: lines.length };
   redraw();
   const byImdb = imdbIndex();
   const rows = new Array(lines.length);
@@ -281,7 +309,7 @@ async function bulkFind() {
   const work = async ([line, i]) => {
     let alts = [];
     try {
-      const types = st.bulkType === 'auto' ? (line.season ? ['tv'] : ['tv', 'movie']) : [st.bulkType];
+      const types = line.kind ? [line.kind] : st.bulkType === 'auto' ? (line.season ? ['tv'] : ['tv', 'movie']) : [st.bulkType];
       for (const ty of types) {
         const r = await T.search(ty, line.title);
         alts.push(...(r.results || []).slice(0, 5).map((x) => ({ ...fromTmdb(x, ty), pop: x.popularity || 0, votes: x.vote_count || 0 })));
@@ -289,10 +317,10 @@ async function bulkFind() {
       const nt = line.title.toLowerCase();
       const score = (a) => (line.year && a.year ? (Math.abs(a.year - line.year) <= 1 ? 1000 : -200) : 0) + (a.title.toLowerCase() === nt ? 300 : 0) + Math.log10(1 + a.votes) * 40 + (a.type === 'tv' ? 15 : 0);
       alts.sort((a, b) => score(b) - score(a));
-    } catch (e) { if (e.status === 401) { st.bulkMsg = '!' + e.message; } }
+    } catch (e) { if (e.status === 401) { st[kind === 'netflix' ? 'nfMsg' : 'bulkMsg'] = '!' + e.message; } }
     const pick = alts[0] || null;
     const existing = pick ? (S.items[pick.key] && !S.items[pick.key].deleted && S.items[pick.key].list !== 'explore' ? S.items[pick.key] : null) : null;
-    rows[i] = { line, alts, alt: 0, pick, use: !!pick && !existing, existing };
+    rows[i] = { line, alts, alt: 0, pick, use: !!pick && (!existing || (kind === 'netflix' && !!line.seasons?.length)), existing };
     st.prog.done++;
     if (st.prog.done % 8 === 0) redraw();
   };
@@ -311,21 +339,27 @@ function bulkAdd() {
     const meTag = target === 'metime';
     const list = discussed ? 'explore' : meTag ? 'later' : target;
     const ex = S.items[r.pick.key];
-    if (ex && !ex.deleted) {
+    const seen = r.line.seasons?.length ? Object.fromEntries(r.line.seasons.map((n) => [n, true])) : null;
+    if (ex && !ex.deleted && st.rowsKind === 'netflix') {
+      if (seen) ex.seen = { ...(ex.seen || {}), ...seen };
+      if (!ex.list || ex.list === 'explore') { ex.list = list; ex.listAt = now(); ex.staged = null; delete ex.pool; }
+      ex.updatedAt = now(); moved++;
+    } else if (ex && !ex.deleted) {
       if (discussed) ex.discussed = true;
       else if (meTag) ex.metime = true;
       else if (ex.list === 'explore' || target === 'watched' || (RANK[list] || 0) > (RANK[ex.list] || 0)) { ex.list = list; ex.listAt = now(); ex.staged = null; delete ex.pool; }
       if (r.line.note) ex.note = [ex.note, r.line.note].filter(Boolean).join('; ');
       ex.updatedAt = now(); moved++;
     } else {
-      S.items[r.pick.key] = { ...r.pick, list, discussed: discussed || undefined, metime: meTag || undefined, note: r.line.note || undefined, source: 'list', addedAt: now(), listAt: now(), updatedAt: now() };
+      S.items[r.pick.key] = { ...r.pick, list, discussed: discussed || undefined, metime: meTag || undefined, note: r.line.note || undefined, seen: seen || undefined, source: st.rowsKind === 'netflix' ? 'netflix' : 'list', addedAt: now(), listAt: now(), updatedAt: now() };
       delete S.items[r.pick.key].pop; delete S.items[r.pick.key].votes;
       added++;
     }
   }
   changed(true);
-  st.rows = null; st.bulk = '';
-  st.bulkMsg = `Added ${added} titles${moved ? ` and updated ${moved}` : ''}.`;
+  const done = `Added ${added} titles${moved ? ` and updated ${moved}` : ''}.`;
+  if (st.rowsKind === 'netflix') st.nfMsg = done + ' Your new titles fill in their details in the background.'; else { st.bulk = ''; st.bulkMsg = done; }
+  st.rows = null; st.rowsKind = '';
   redraw(); render();
 }
 
@@ -418,7 +452,7 @@ async function act(a, x) {
   else if (a === 'rvUse') { const r = st.rows[x.dataset.i]; r.use = !r.use; redraw(); }
   else if (a === 'rvAlt') { const r = st.rows[x.dataset.i]; r.alt = (r.alt + 1) % r.alts.length; r.pick = r.alts[r.alt]; const ex = S.items[r.pick.key]; r.existing = ex && !ex.deleted && ex.list !== 'explore' ? ex : null; r.use = true; redraw(); }
   else if (a === 'bulkAdd') bulkAdd();
-  else if (a === 'bulkCancel') { st.rows = null; redraw(); }
+  else if (a === 'bulkCancel') { st.rows = null; st.rowsKind = ''; redraw(); }
   else if (a === 'iptvGo') { if (!st.iptv.trim()) { st.iptvMsg = '!Choose the file or paste titles first.'; redraw(); return; } readIptv(st.iptv); }
   else if (a === 'iptvClear') { await kvSet('kv', 'iptv', []); await loadIptv(); st.iptvMsg = 'Playlist cleared from this device.'; redraw(); render(); }
   else if (a === 'copyBk') {

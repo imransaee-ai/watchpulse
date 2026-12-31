@@ -12,8 +12,9 @@ import * as Sync from './sync.js';
 import { openDetail } from './detail.js';
 import { openSettings } from './settings.js';
 import { openSearch } from './search.js';
+import { openSheet, redrawIfOpen as redrawSheet, closeSheet } from './sheet.js';
 
-export const VERSION = '1.6.3';
+export const VERSION = '1.7.0';
 
 export const LISTS = {
   explore: { label: 'Explore', icon: 'explore' },
@@ -23,11 +24,16 @@ export const LISTS = {
   later: { label: 'Watch Later', short: 'Later', icon: 'later', c: 'var(--later)' },
   watched: { label: 'Watched', short: 'Watched', icon: 'watched', c: 'var(--watched)' },
   upcoming: { label: 'Upcoming', icon: 'upcoming' },
+  tools: { label: 'Tools', icon: 'tools' },
   archived: { label: 'Archive', short: 'Archive', icon: 'archived', c: 'var(--archived)' },
   pass: { label: 'Not for me', short: 'Pass', icon: 'pass', c: 'var(--pass)' },
 };
 export const PILLS = SAVED_LISTS;
-const TAB_ORDER = ['explore', 'next', 'watching', 'later', 'upcoming', 'watched', 'archived', 'pass'];
+const TAB_ORDER = ['explore', 'next', 'watching', 'later', 'upcoming', 'watched', 'archived', 'pass', 'tools'];
+// Bottom bar: Lists, Search, Explore, Tools. Each section has its own tabs at the top.
+const SECTIONS = { lists: ['next', 'watching', 'later', 'watched', 'archived'], explore: ['explore', 'upcoming', 'pass'], tools: ['tools'] };
+const sectionOf = (tab) => (SECTIONS.explore.includes(tab) ? 'explore' : tab === 'tools' ? 'tools' : 'lists');
+const TAB_LABEL = { explore: 'For you' };
 const RANK = { watched: 6, watching: 5, next: 4, later: 3, archived: 2, pass: 2, explore: 1 };
 
 export const ICONS = {
@@ -37,6 +43,12 @@ export const ICONS = {
   later: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
   ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>',
+  heart: '<path d="M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 000-7.8z"/>',
+  meh: '<circle cx="12" cy="12" r="9"/><path d="M8 14.5h8M9 9.5h.01M15 9.5h.01"/>',
+  lists: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+  tools: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+  filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
   up: '<path d="M7 10v11H3V10zM7 10l4-8a3 3 0 013 3v4h6a2 2 0 012 2l-2 8a2 2 0 01-2 2H7"/>',
   dn: '<path d="M17 14V3h4v11zM17 14l-4 8a3 3 0 01-3-3v-4H4a2 2 0 01-2-2l2-8a2 2 0 012-2h11"/>',
   watched: '<path d="M20 6L9 17l-5-5"/>',
@@ -274,7 +286,10 @@ export function serviceLink(name, it) {
 // buttons work wherever they are drawn (cards, details, search).
 export function pillsHtml(it, cls = 'pills') {
   const active = it.list === 'explore' ? it.staged : it.list;
-  return `<div class="${cls}" data-key="${esc(it.key)}">${PILLS.map((l) => `<button class="pill" style="--c:${LISTS[l].c}" data-act="pill" data-list="${l}" aria-pressed="${active === l}">${icon(LISTS[l].icon)}<span>${esc(LISTS[l].short)}</span></button>`).join('')}<button class="pill tag" style="--c:var(--metime)" data-act="metime" aria-pressed="${!!it.metime}">${icon('metime')}<span>Me</span></button></div>`;
+  const b = (l) => `<button class="sb" style="--c:${LISTS[l].c}" data-act="pill" data-list="${l}" aria-pressed="${active === l}" aria-label="${esc(LISTS[l].label)}" title="${esc(LISTS[l].label)}">${icon(LISTS[l].icon)}</button>`;
+  const me = `<button class="sb" style="--c:var(--metime)" data-act="metime" aria-pressed="${!!it.metime}" aria-label="Me" title="Me">${icon('metime')}</button>`;
+  // Watching, Watched, Me on the left; Not for me in the middle; Next, Later, Archive on the right.
+  return `<div class="${cls} srow" data-key="${esc(it.key)}">${b('watching')}${b('watched')}${me}<span class="sdiv" aria-hidden="true"></span>${b('pass')}<span class="sdiv" aria-hidden="true"></span>${b('next')}${b('later')}${b('archived')}</div>`;
 }
 
 // Seasons as TMDB lists them, unless you set the real count by hand.
@@ -302,7 +317,8 @@ export function cardHtml(it, opts = {}) {
   const when = opts.when ? `<div class="when">${esc(opts.when)}</div>` : '';
   const genres = genreLabels(it).slice(0, 3).join(' · ');
   const origin = originLabel(it);
-  const meta = [it.year, it.type === 'tv' ? 'Series' : 'Movie', origin].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('<span class="dot">·</span>');
+  const sn = seasonCount(it);
+  const meta = [it.year, it.type === 'tv' ? (sn ? `${sn} ${sn === 1 ? 'season' : 'seasons'}` : 'Series') : 'Movie', origin].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('<span class="dot">·</span>');
   const desc = it.overview ? `<div class="desc"><p class="${ui.openDesc.has(it.key) ? '' : 'clamp'}">${esc(it.overview)}</p>${it.overview.length > 110 ? `<button class="linkbtn" data-act="desc">${ui.openDesc.has(it.key) ? 'Less' : 'More'}</button>` : ''}</div>` : '';
   return `<article class="card${staged ? ' staged' : ''}" data-key="${esc(it.key)}"${staged ? ` style="--stage:${LISTS[staged].c}"` : ''}>
     <button class="poster" data-act="open" aria-label="Open ${esc(it.title)}">${posterHtml(it)}</button>
@@ -315,14 +331,15 @@ export function cardHtml(it, opts = {}) {
       <div class="row2">${thumbsHtml(it)}<a class="chk" data-act="google" href="${endingLink(it)}" target="_blank" rel="noopener">Google it ${icon('ext')}</a>${provHtml(it)}</div>
     </div>
     ${desc}
-    ${pillsHtml(it)}
     ${seasonsHtml(it)}
+    ${pillsHtml(it)}
     ${staged ? `<button class="go1" data-act="go1" aria-label="Move this one now">${icon('arrow')}</button>` : ''}
   </article>`;
 }
 
 export function thumbsHtml(it) {
-  return `<span class="thumbs" data-key="${esc(it.key)}"><button class="th" data-act="vote" data-v="1" aria-pressed="${it.vote > 0}" aria-label="More like this">${icon('up')}</button><button class="th" data-act="vote" data-v="-1" aria-pressed="${it.vote < 0}" aria-label="Less like this">${icon('dn')}</button></span>`;
+  const r = (v, ic, l, on) => `<button class="th" data-act="vote" data-v="${v}" aria-pressed="${on}" aria-label="${l}" title="${l}">${icon(ic)}</button>`;
+  return `<span class="thumbs" data-key="${esc(it.key)}">${r('1', 'heart', 'Loved it', it.vote === 1)}${r('ok', 'meh', 'It was OK', it.vote === 'ok')}${r('-1', 'dn', 'Did not like it', it.vote === -1)}</span>`;
 }
 
 // Thumbs up or down teaches Match without moving the title.
@@ -332,7 +349,7 @@ export function vote(key, v) {
   it.vote = it.vote === v ? undefined : v;
   if (!it.list) it.list = 'explore';
   touch(it);
-  toast(it.vote > 0 ? 'Got it: more like this' : it.vote < 0 ? 'Got it: less like this' : 'Thumbs cleared');
+  toast(it.vote === 1 ? 'Loved: more like this' : it.vote === -1 ? 'Got it: less like this' : it.vote === 'ok' ? 'OK: noted as seen, no effect on picks' : 'Rating cleared');
 }
 
 // Google it: opens Google AI Mode with a short version of your review
@@ -441,7 +458,13 @@ function renderTabs() {
   const me = document.querySelector('[data-act="me"]');
   if (me) me.setAttribute('aria-pressed', String(ui.me));
   document.body.classList.toggle('me-on', ui.me);
-  $('#tabs').innerHTML = TAB_ORDER.map((t) => `<button role="tab" data-tab="${t}" aria-selected="${ui.tab === t}">${esc(LISTS[t].label)}${counts[t] && t !== 'explore' ? ` <span class="n">${counts[t]}</span>` : ''}</button>`).join('');
+  const sec = sectionOf(ui.tab);
+  if (sec === 'lists') ui.lastList = ui.tab; else if (sec === 'explore') ui.lastExplore = ui.tab;
+  $('#tabs').hidden = sec === 'tools';
+  $('#tabs').innerHTML = SECTIONS[sec].filter((t) => t !== 'tools').map((t) => `<button role="tab" data-tab="${t}" aria-selected="${ui.tab === t}">${esc(TAB_LABEL[t] || LISTS[t].label)}${counts[t] && t !== 'explore' ? ` <span class="n">${counts[t]}</span>` : ''}</button>`).join('');
+  const nav = [['lists', 'Lists', 'lists'], ['search', 'Search', 'search'], ['explore', 'Explore', 'explore'], ['tools', 'Tools', 'tools']];
+  const bn = $('#bnav');
+  if (bn) bn.innerHTML = nav.map(([v, l, ic]) => `<button data-act="nav" data-v="${v}" aria-current="${sec === v ? 'page' : 'false'}"><span>${icon(ic)}</span>${l}</button>`).join('');
   document.querySelectorAll('.mode button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === ui.mode)));
 }
 
@@ -451,6 +474,7 @@ export function render() {
   lsSet('wp.ui', JSON.stringify({ mode: ui.mode, tab: ui.tab, sort: ui.sort, theme: ui.theme, me: ui.me, table: ui.table }));
   if (ui.tab === 'explore') renderExplore();
   else if (ui.tab === 'upcoming') renderUpcoming();
+  else if (ui.tab === 'tools') renderTools();
   else renderList();
   observeCards();
 }
@@ -482,7 +506,7 @@ function sortItems(items, how) {
 }
 
 // Chips built from what is in the list: languages and genres with counts.
-function chipRows(base) {
+function chipRows(base, panel = false) {
   const langs = new Map(), genres = new Map(), themes = new Map();
   for (const it of base) {
     for (const t of themesOf(it)) themes.set(t, (themes.get(t) || 0) + 1);
@@ -493,9 +517,13 @@ function chipRows(base) {
   const top = (m) => [...m].sort((x, y) => y[1] - x[1]);
   const quick = [['fSafe', 'Safe to start', ui.safe], ['fHindi', 'Hindi audio', ui.hindi], ['fIptv', 'On my IPTV', ui.iptv], ['fCanceled', 'Hide canceled', ui.hideCanceled]];
   const mt = false ? `<div class="chips scroll">${[['', 'All'], ['next', 'Watch Next'], ['watching', 'Watching'], ['later', 'Watch Later'], ['watched', 'Watched'], ['explore', 'Not sorted']].map(([v, l]) => `<button class="chip" data-act="mt" data-v="${v}" aria-pressed="${ui.mt === v}">${l}</button>`).join('')}</div>` : '';
-  return `${mt}<div class="chips scroll">${quick.map(([a, l, on]) => `<button class="chip" data-act="${a}" aria-pressed="${on}">${l}</button>`).join('')}</div>
-    ${genres.size || langs.size ? `<div class="chips scroll">${top(langs).map(([c, n]) => `<button class="chip" data-act="fOrigin" data-v="${esc(c)}" aria-pressed="${ui.origin === c}">${esc(originName(c, ui.mode))} <small>${n}</small></button>`).join('')}${top(genres).map(([g, n]) => `<button class="chip" data-act="fGenre" data-v="${esc(g)}" aria-pressed="${ui.genre === g}">${esc(g)} <small>${n}</small></button>`).join('')}</div>` : ''}
-    ${themes.size ? `<div class="chips scroll">${top(themes).filter(([t]) => ui.themeF === t || ![...genres.keys()].join(' ').toLowerCase().includes(themeLabel(t).toLowerCase())).map(([t, n]) => `<button class="chip" data-act="fTheme" data-v="${esc(t)}" aria-pressed="${ui.themeF === t}">${esc(themeLabel(t))} <small>${n}</small></button>`).join('')}</div>` : ''}`;
+  const H = (t) => (panel ? `<h4 class="fh">${t}</h4>` : '');
+  const wrap = panel ? 'chips wrap' : 'chips scroll';
+  const themeRow = top(themes).filter(([t]) => ui.themeF === t || ![...genres.keys()].join(' ').toLowerCase().includes(themeLabel(t).toLowerCase()));
+  return `${mt}${H('Quick')}<div class="${wrap}">${quick.map(([a, l, on]) => `<button class="chip" data-act="${a}" aria-pressed="${on}">${l}</button>`).join('')}</div>
+    ${langs.size ? `${H('From')}<div class="${wrap}">${top(langs).map(([c, n]) => `<button class="chip" data-act="fOrigin" data-v="${esc(c)}" aria-pressed="${ui.origin === c}">${esc(originName(c, ui.mode))} <small>${n}</small></button>`).join('')}</div>` : ''}
+    ${genres.size ? `${H('Genre')}<div class="${wrap}">${top(genres).map(([g, n]) => `<button class="chip" data-act="fGenre" data-v="${esc(g)}" aria-pressed="${ui.genre === g}">${esc(g)} <small>${n}</small></button>`).join('')}</div>` : ''}
+    ${themeRow.length ? `${H('Themes')}<div class="${wrap}">${themeRow.map(([t, n]) => `<button class="chip" data-act="fTheme" data-v="${esc(t)}" aria-pressed="${ui.themeF === t}">${esc(themeLabel(t))} <small>${n}</small></button>`).join('')}</div>` : ''}`;
 }
 
 function toolbarHtml(base) {
@@ -504,11 +532,37 @@ function toolbarHtml(base) {
     <select class="field" id="sortSel" aria-label="Sort">
       ${[['recent', 'Recently moved'], ['match', 'Best match'], ['rating', 'Highest rated'], ['year', 'Newest'], ['title', 'Title']].map(([v, l]) => `<option value="${v}"${ui.sort === v ? ' selected' : ''}>${l}</option>`).join('')}
     </select>
-    <button class="btn" data-act="surprise">${icon('shuffle')}Surprise me</button>
+    <button class="btn${filterCount() ? ' fbtn-on' : ''}" data-act="openFilters">${icon('filter')}Filters${filterCount() ? ` <span class="fc">${filterCount()}</span>` : ''}</button>
     <button class="btn" data-act="checkAll">${icon('refresh')}Check all</button>
+    <button class="btn" data-act="surprise" aria-label="Surprise me" title="Surprise me">${icon('shuffle')}</button>
     <button class="btn" data-act="table" aria-pressed="${ui.table}">${ui.table ? 'Cards' : 'Table'}</button>
-  </div>${chipRows(base)}`;
+  </div>${activeFilters(base)}`;
 }
+
+// Filters: one button opens a panel; what's on shows as chips you can tap to remove.
+function filterCount() { return [ui.safe, ui.hindi, ui.iptv, ui.hideCanceled, ui.origin, ui.genre, ui.themeF].filter(Boolean).length; }
+function activeFilters(base) {
+  const on = [];
+  if (ui.safe) on.push(['fSafe', '', 'Safe to start']);
+  if (ui.hindi) on.push(['fHindi', '', 'Hindi audio']);
+  if (ui.iptv) on.push(['fIptv', '', 'On my IPTV']);
+  if (ui.hideCanceled) on.push(['fCanceled', '', 'Hide cancelled']);
+  if (ui.origin) on.push(['fOrigin', ui.origin, originName(ui.origin, ui.mode)]);
+  if (ui.genre) on.push(['fGenre', ui.genre, ui.genre]);
+  if (ui.themeF) on.push(['fTheme', ui.themeF, themeLabel(ui.themeF)]);
+  void base;
+  return on.length ? `<div class="chips scroll fon">${on.map(([a, v, l]) => `<button class="chip on" data-act="${a}" data-v="${esc(v)}" aria-label="Remove filter ${esc(l)}">${esc(l)} ×</button>`).join('')}</div>` : '';
+}
+const filterView = {
+  id: 'filters',
+  title: () => 'Filters',
+  html() {
+    const base = listBase();
+    const n = filtered(base).length;
+    return `<div class="fpanel">${chipRows(base, true)}<div class="row fpbtns"><button class="btn" data-act="clearF">Clear all</button><button class="btn primary" data-x="fDone">Show ${n} ${n === 1 ? 'title' : 'titles'}</button></div></div>`;
+  },
+  onClick(e, x) { if (x?.dataset.x === 'fDone') closeSheet(); },
+};
 
 const ago = (t) => { if (!t) return 'Never'; const d = Math.floor((now() - t) / 864e5); return d < 1 ? 'Today' : d === 1 ? 'Yesterday' : `${d} days ago`; };
 function tableHtml(items) {
@@ -519,6 +573,20 @@ function tableHtml(items) {
     return `<tr data-key="${esc(it.key)}"><td class="name"><button data-act="open">${esc(it.title)}</button><small>${it.year || ''}</small></td><td>${st ? `<span class="b ${st.c}">${esc(st.t)}</span>` : ''}</td><td>${n ? `${Math.min(seenCount(it), n)} of ${n}` : ''}</td><td>${esc(nextText(it))}</td><td>${esc(end)}</td><td>${it.ai?.verdict ? esc(VERDICT[it.ai.verdict].replace('Verdict: ', '')) : ''}</td><td>${it.imdbRating != null ? 'IMDb ' + it.imdbRating.toFixed(1) : it.tmdbRating != null ? 'TMDB ' + it.tmdbRating.toFixed(1) : ''}</td><td>${ago(it.checkedAt)}</td></tr>`;
   };
   return `<div class="scroll tablewrap"><table class="wt"><thead><tr><th class="name">Title</th><th>Status</th><th>Seasons</th><th>Next</th><th>Ending</th><th>Verdict</th><th>Rating</th><th>Checked</th></tr></thead><tbody>${items.map(row).join('')}</tbody></table></div><p class="hint">Status, seasons and next dates come from TMDB. Ending and verdict come from your Gemini check, or from what you set yourself. Tap a title to open it.</p>`;
+}
+
+// Tools: the jobs you do now and then, in one place.
+function renderTools() {
+  const counts = {};
+  for (const it of live(ui.mode)) if (inScope(it)) counts[it.list] = (counts[it.list] || 0) + 1;
+  const tile = (act, sec, ic, l, sub) => `<button class="tool" data-act="${act}"${sec ? ` data-sec="${sec}"` : ''}><span class="ti">${icon(ic)}</span><span><b>${l}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`;
+  const lists = SECTIONS.lists.map((l) => `<button class="tool" data-act="checkList" data-v="${l}"><span class="ti" style="color:${LISTS[l].c}">${icon(LISTS[l].icon)}</span><span><b>Check ${esc(LISTS[l].label)}</b><small>${counts[l] || 0} ${ui.mode === 'tv' ? 'series' : 'movies'}</small></span></button>`).join('');
+  main().innerHTML = `<div class="toolsp">
+    <h2>Check a list</h2><p class="hint">Refreshes status and next-season dates from TMDB, and asks Gemini how each title ends.</p><div class="tgrid">${lists}</div>
+    <h2>Import</h2><div class="tgrid">${tile('settings', 'netflix', 'play', 'Netflix history', 'Your viewing history file')}${tile('settings', 'import', 'lists', 'IMDb lists', 'Ratings, watchlist, lists')}${tile('settings', 'bulk', 'later', 'Paste a list', 'From an article or notes')}${tile('settings', 'iptv', 'watching', 'IPTV playlist', 'Only the title names are kept')}</div>
+    <h2>Keys and services</h2><div class="tgrid">${tile('settings', 'tmdb', 'explore', 'TMDB key', T.hasKey() ? 'Saved' : 'Needed')}${tile('settings', 'omdb', 'watched', 'IMDb ratings', Omdb.hasKey?.() ? 'Saved' : 'Optional')}${tile('settings', 'gemini', 'meh', 'Ending check', Gemini.hasKey() ? 'Gemini key saved' : 'Optional')}${tile('settings', 'explore', 'filter', 'My services', '')}</div>
+    <h2>Backup and sync</h2><div class="tgrid">${tile('settings', 'backup', 'archived', 'Backup', 'Save a copy of your lists')}${tile('settings', 'sync', 'refresh', 'Sync', 'Phone and laptop')}${tile('settings', '', 'tools', 'All settings', `Version ${VERSION}`)}</div>
+  </div>`;
 }
 
 function listBase() {
@@ -841,7 +909,7 @@ function onClick(e) {
   else if (act === 'table') { ui.table = !ui.table; render(); }
   else if (act === 'fSafe') { ui.safe = !ui.safe; render(); }
   else if (act === 'exDone') { S.prefs.exploreDone = !S.prefs.exploreDone; savePrefs(); render(); }
-  else if (act === 'vote') { vote(key, Number(t.dataset.v)); if (!t.closest('.sheet')) redrawCard(key); }
+  else if (act === 'vote') { vote(key, t.dataset.v === 'ok' ? 'ok' : Number(t.dataset.v)); if (!t.closest('.sheet')) redrawCard(key); }
   else if (act === 'fTheme') { ui.themeF = ui.themeF === t.dataset.v ? '' : t.dataset.v; render(); }
   else if (act === 'fGenre') { ui.genre = ui.genre === t.dataset.v ? '' : t.dataset.v; render(); }
   else if (act === 'mt') { ui.mt = t.dataset.v; render(); }
@@ -861,6 +929,14 @@ function onClick(e) {
   }
   else if (act === 'upRefresh') { delete upCache[ui.mode]; render(); }
   else if (act === 'search') openSearch();
+  else if (act === 'nav') {
+    const v = t.dataset.v;
+    if (v === 'search') { openSearch(); return; }
+    ui.tab = v === 'lists' ? (ui.lastList || 'next') : v === 'explore' ? (ui.lastExplore || 'explore') : 'tools';
+    ui.show = 60; render(); window.scrollTo(0, 0);
+  }
+  else if (act === 'checkList') openCheck(t.dataset.v);
+  else if (act === 'openFilters') openSheet(filterView);
   else if (act === 'settings') openSettings(t.dataset.sec);
 }
 
@@ -934,6 +1010,7 @@ async function boot() {
   await loadIptv();
   profile = buildProfile(Object.values(S.items));
   document.addEventListener('click', onClick);
+  document.addEventListener('click', (e) => { const a = e.target.closest('[data-act]')?.dataset.act || ''; if (/^f[A-Z]/.test(a) || a === 'clearF') setTimeout(() => redrawSheet('filters'), 0); });
   document.addEventListener('input', debounce((e) => { if (e.target.id === 'filterQ') { ui.q = e.target.value; const pos = e.target.selectionStart; render(); const f = $('#filterQ'); if (f) { f.focus(); f.setSelectionRange(pos, pos); } } }, 250));
   document.addEventListener('change', (e) => {
     if (e.target.id === 'sortSel') { ui.sort = e.target.value; render(); }

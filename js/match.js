@@ -12,7 +12,7 @@ const NOISE = /^(based on|woman director|duringcreditsstinger|aftercreditsstinge
 function weightOf(it) {
   let w = LIST_WEIGHT[it.list];
   if (w == null) w = it.metime ? 0 : null;
-  if (it.vote) w = (w || 0) + (it.vote > 0 ? 1.5 : -1.8);
+  if (it.vote === 1 || it.vote === -1) w = (w || 0) + (it.vote > 0 ? 1.5 : -1.8); // 'ok' is neutral
   if (w == null) return null;
   if (it.metime && it.list !== 'pass') w += 0.4;
   if (it.list === 'watched' && it.myRating != null && !it.vote) w = it.myRating >= 8 ? 1.6 : it.myRating <= 5 ? -0.6 : w;
